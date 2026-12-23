@@ -97,7 +97,7 @@ The Web project is private package metadata and is not published to npm. Officia
 
 ## Prerequisites
 
-- Go 1.25 or newer
+- Go 1.26.12 or newer
 - Node.js 20.19 or newer
 - pnpm 10
 - MySQL 8 or PostgreSQL 18 for a fresh installation (the PostgreSQL baseline sets `transaction_timeout`)
