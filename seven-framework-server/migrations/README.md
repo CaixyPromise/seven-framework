@@ -56,3 +56,21 @@ Behavior:
   - `LEGACY_UNMANAGED_SCHEMA`: requires `allowLegacySync=true`, writes baseline version records, then runs `up`
 - Startup auto-bootstrap is disabled by default and only runs when
   `datasource.bootstrap.enabled=true` and `mode=startup|both`.
+
+## Upgrading user credentials
+
+Apply migration `20260811100000_user_credential_scope` with the normal Goose
+upgrade for the configured driver. Leave the historical migrations and the
+per-user unique index intact. Passwords and TOTP each have one PRIMARY slot
+per user. Passkeys and all other keys keep their global uniqueness within
+each credential type and deletion state.
+
+The MySQL migration uses functional index parts (MySQL 8.0.13 or later).
+PostgreSQL also converts `sys_user."userGender"` from boolean to smallint
+to preserve 0 and 1 and support 2. Allow for a table rewrite and an exclusive
+lock on existing PostgreSQL installations.
+
+Once two users share a PRIMARY slot, the previous global index cannot be
+restored. Down fails safely in that case. Keep the new schema and fix forward.
+Even on an empty database, Down retains the numeric gender column to avoid
+losing values.

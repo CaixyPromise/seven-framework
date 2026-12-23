@@ -237,7 +237,12 @@ func (s *Service) withTransaction(ctx context.Context, fn func(context.Context) 
 	if s.transactor == nil || !s.transactor.Enabled() {
 		return apperrors.System("setup owner bootstrap requires datasource transaction")
 	}
-	return s.transactor.WithinTransaction(ctx, fn)
+	// Root role provisioning joins this transaction and requires repeatable read.
+	consistent, ok := s.transactor.(store.ConsistentTransactor)
+	if !ok {
+		return apperrors.System("setup owner bootstrap requires consistent transaction")
+	}
+	return consistent.WithinConsistentTransaction(ctx, fn)
 }
 
 func (s *Service) hasSuperAdminAccount(ctx context.Context) (bool, error) {

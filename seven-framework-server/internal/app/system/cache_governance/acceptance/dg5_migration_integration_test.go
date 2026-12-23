@@ -152,12 +152,13 @@ func reopenDG5IsolatedDatabase(t *testing.T, ctx context.Context, target *dg5Iso
 // is an explicit, audited forward operation.
 func assertDG5ForwardOnlyDownRejected(t *testing.T, ctx context.Context, db *sql.DB, migrationsDir string, latestVersion int64) {
 	t.Helper()
-	// The two CONFIG_ASSET migrations after CACHE_REFRESH_V3 have deliberately
+	// The credential migration can roll back on this empty fixture.
+	// The two CONFIG_ASSET migrations have deliberately
 	// non-destructive Down sections. Exercise those safe rollbacks first, then
 	// prove the pre-existing cache-refresh permission boundary still rejects an
 	// automatic downgrade. This keeps the assertion stable when an additive,
 	// safely repeatable migration is appended to the history.
-	for _, wantVersion := range []int64{20260810100000, 20260802100000} {
+	for _, wantVersion := range []int64{20260810110000, 20260810100000, 20260802100000} {
 		if err := goose.DownContext(ctx, db, migrationsDir); err != nil {
 			t.Fatalf("apply safe migration Down to %d: %v", wantVersion, err)
 		}

@@ -253,3 +253,33 @@ func TestSQLXTransactorConsistentTransactionAllowsNestedSnapshot(t *testing.T) {
 		t.Fatalf("sql expectations: %v", err)
 	}
 }
+
+func TestPostgresRendererExecutorKeepsTransaction(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	db := sqlx.NewDb(raw, "pgx")
+	renderer := MustNewPostgresRenderer([]string{"userId", "isDeleted"}, "isDeleted")
+	mock.ExpectBegin()
+	mock.ExpectCommit()
+	err = NewSQLXTransactor(db).WithinConsistentTransaction(t.Context(), func(ctx context.Context) error {
+		exec := renderer.Executor(ctx, db)
+		wrapped, ok := exec.(postgresExecutor)
+		if !ok || wrapped.SQLX != SQLXFromContext(ctx) || wrapped.SQLX == nil {
+			t.Fatal("expected PostgreSQL renderer to use the active transaction")
+		}
+		const query = "SELECT userId FROM sys_user_credential WHERE id = ? AND isDeleted = 0"
+		if got := exec.Rebind(query); got != `SELECT "userId" FROM sys_user_credential WHERE id = $1 AND "isDeleted" = FALSE` {
+			t.Fatalf("unexpected rendered query %s", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

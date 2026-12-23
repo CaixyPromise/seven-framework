@@ -12,8 +12,14 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+var credentialSQL = store.MustNewPostgresRenderer([]string{
+	"userId", "credentialType", "credentialKey", "secretHash", "secretCiphertext", "credentialPayloadJson",
+	"verifiedAt", "lastUsedAt", "invalidatedAt", "metadataJson", "mustChangePassword", "passwordChangedAt",
+	"creatorId", "createTime", "updaterId", "updateTime", "isDeleted",
+}, "mustChangePassword", "isDeleted")
+
 type UserCredentialRepository struct {
-	db store.SQLX
+	db *sqlx.DB
 }
 
 func NewUserCredentialRepository(provider store.Provider) (*UserCredentialRepository, error) {
@@ -24,7 +30,7 @@ func NewUserCredentialRepository(provider store.Provider) (*UserCredentialReposi
 }
 
 func (r *UserCredentialRepository) executor(ctx context.Context) store.SQLX {
-	return store.SQLXExecutor(ctx, r.db)
+	return credentialSQL.Executor(ctx, r.db)
 }
 
 func (r *UserCredentialRepository) requireExecutor(ctx context.Context) (store.SQLX, error) {
@@ -128,13 +134,13 @@ INSERT INTO sys_user_credential (
 		record.LastUsedAt,
 		record.InvalidatedAt,
 		nullIfBlank(record.MetadataJSON),
-		boolToInt(record.MustChangePassword),
+		record.MustChangePassword,
 		record.PasswordChangedAt,
 		record.CreatorID,
 		record.CreateTime,
 		record.UpdaterID,
 		record.UpdateTime,
-		record.IsDeleted,
+		record.IsDeleted != 0,
 	)
 	if err != nil {
 		return fmt.Errorf("insert user credential: %w", err)
@@ -167,7 +173,7 @@ WHERE id = ? AND isDeleted = 0`),
 		record.LastUsedAt,
 		record.InvalidatedAt,
 		nullIfBlank(record.MetadataJSON),
-		boolToInt(record.MustChangePassword),
+		record.MustChangePassword,
 		record.PasswordChangedAt,
 		record.UpdaterID,
 		record.UpdateTime,
@@ -334,7 +340,8 @@ func scanCredential(scanner rowScanner) (*domain.CredentialRecord, error) {
 		lastUsedAt            sql.NullTime
 		invalidatedAt         sql.NullTime
 		metadataJSON          sql.NullString
-		mustChangePassword    sql.NullInt64
+		mustChangePassword    sql.NullBool
+		deleted               bool
 		passwordChangedAt     sql.NullTime
 		creatorID             sql.NullInt64
 		createTime            sql.NullTime
@@ -360,7 +367,7 @@ func scanCredential(scanner rowScanner) (*domain.CredentialRecord, error) {
 		&createTime,
 		&updaterID,
 		&updateTime,
-		&record.IsDeleted,
+		&deleted,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, err
@@ -375,7 +382,8 @@ func scanCredential(scanner rowScanner) (*domain.CredentialRecord, error) {
 	record.LastUsedAt = nullableTime(lastUsedAt)
 	record.InvalidatedAt = nullableTime(invalidatedAt)
 	record.MetadataJSON = nullableString(metadataJSON)
-	record.MustChangePassword = mustChangePassword.Valid && mustChangePassword.Int64 == 1
+	record.MustChangePassword = mustChangePassword.Bool
+	record.IsDeleted = boolToInt(deleted)
 	record.PasswordChangedAt = nullableTime(passwordChangedAt)
 	record.CreatorID = nullableInt64(creatorID)
 	record.CreateTime = nullableTime(createTime)

@@ -230,3 +230,25 @@ func assertSQLExpectations(t *testing.T, mock sqlmock.Sqlmock) {
 		t.Fatalf("sql expectations: %v", err)
 	}
 }
+
+func TestCreateAdminUserWithOptionalEmailAndNumericGender(t *testing.T) {
+	for _, driver := range []string{"postgres", "mysql"} {
+		t.Run(driver, func(t *testing.T) {
+			rawDB, mock, _ := newSystemUserRepositoryMock(t)
+			defer rawDB.Close()
+			repo := &Repository{db: sqlx.NewDb(rawDB, driver), postgres: driver == "postgres"}
+			mock.ExpectExec(`INSERT INTO sys_user .*NOW\(\), NOW\(\), FALSE\)`).
+				WithArgs(int64(42), "member", "Member", 0, int64(1), int64(1), nil, "", 2, nil).
+				WillReturnResult(sqlmock.NewResult(42, 1))
+			gender := 2
+			if err := repo.CreateAdminUser(t.Context(), userdomain.AdminUserCreateRecord{
+				ID: 42, AccountName: "member", NickName: "Member", OperatorID: 1, Gender: &gender,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

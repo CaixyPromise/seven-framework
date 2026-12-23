@@ -465,7 +465,11 @@ func (f *fakeTransactor) Enabled() bool {
 	return f.enabled
 }
 
-func (f *fakeTransactor) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+func (f *fakeTransactor) WithinTransaction(context.Context, func(context.Context) error) error {
+	panic("owner bootstrap requires a consistent transaction")
+}
+
+func (f *fakeTransactor) WithinConsistentTransaction(ctx context.Context, fn func(context.Context) error) error {
 	f.calls++
 	return fn(context.WithValue(ctx, fakeTxContextKey{}, true))
 }

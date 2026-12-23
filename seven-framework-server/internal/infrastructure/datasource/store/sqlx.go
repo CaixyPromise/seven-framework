@@ -50,3 +50,25 @@ func SQLXFromContext(ctx context.Context) SQLX {
 	exec, _ := ctx.Value(sqlxContextKey{}).(SQLX)
 	return exec
 }
+
+// Executor preserves the active transaction and renders reviewed identifiers
+// before rebinding placeholders on PostgreSQL.
+func (r *PostgresRenderer) Executor(ctx context.Context, db *sqlx.DB) SQLX {
+	if db == nil {
+		return nil
+	}
+	exec := SQLXExecutor(ctx, db)
+	if !IsPostgres(db) {
+		return exec
+	}
+	return postgresExecutor{SQLX: exec, renderer: r}
+}
+
+type postgresExecutor struct {
+	SQLX
+	renderer *PostgresRenderer
+}
+
+func (e postgresExecutor) Rebind(query string) string {
+	return e.SQLX.Rebind(e.renderer.RenderPostgres(query))
+}

@@ -896,7 +896,7 @@ LIMIT ?`, chunk, remaining+1)
 }
 
 func (r *Repository) CreateRole(ctx context.Context, record domain.RoleRecord, operatorID int64) error {
-	return r.exec(ctx, `INSERT INTO sys_role (id, name, code, type, status, dataScope, sortOrder, remark, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
+	return r.exec(ctx, `INSERT INTO sys_role (id, name, code, type, status, dataScope, sortOrder, remark, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`,
 		record.RoleID, strings.TrimSpace(record.Name), strings.TrimSpace(record.Code), record.Type, record.Status, record.DataScope, record.SortOrder, nullableString(record.Remark), nullableInt64(operatorID), nullableInt64(operatorID))
 }
 
@@ -1678,7 +1678,7 @@ func (r *Repository) ReplaceUserRoles(ctx context.Context, userID int64, roleIDs
 		}
 		rows = append(rows, []any{userID, roleID, operatorID, operatorID})
 	}
-	return r.bulkInsert(ctx, `INSERT INTO sys_user_role (userId, roleId, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES `, `(?, ?, ?, ?, NOW(), NOW(), 0)`, rows)
+	return r.bulkInsert(ctx, `INSERT INTO sys_user_role (userId, roleId, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES `, `(?, ?, ?, ?, NOW(), NOW(), FALSE)`, rows)
 }
 
 func (r *Repository) ReplaceRoleDepts(ctx context.Context, roleID int64, deptIDs []int64, operatorID int64, nextID func() int64) error {

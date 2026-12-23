@@ -141,7 +141,7 @@ INSERT INTO sys_user (
 		record.UserID,
 		record.UserID,
 		strings.TrimSpace(record.Email),
-		r.boolValue(record.Gender != 0),
+		record.Gender,
 		strings.TrimSpace(record.Avatar),
 		strings.TrimSpace(record.Profile),
 		r.boolValue(false),
@@ -424,10 +424,10 @@ func (r *Repository) CreateAdminUser(ctx context.Context, record domain.AdminUse
 INSERT INTO sys_user (
 	id, userAccount, nickName, status, creatorId, updaterId, userPhone, userEmail,
 	userGender, userAvatar, userProfile, createTime, updateTime, isDeleted
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NOW(), NOW(), 0)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.AccountName), strings.TrimSpace(record.NickName), record.Status,
 		nullableInt64(record.OperatorID), nullableInt64(record.OperatorID), nullableString(record.Phone),
-		nullableString(record.Email), gender, nullableString(record.Profile))
+		strings.TrimSpace(record.Email), gender, nullableString(record.Profile))
 }
 
 func (r *Repository) CreateExternalSubject(ctx context.Context, record domain.ExternalSubjectCreateRecord) error {
@@ -436,7 +436,7 @@ INSERT INTO sys_user (
 	id, userAccount, nickName, status, creatorId, updaterId, userPhone, userEmail,
 	userGender, userAvatar, userProfile, registerPlatformCode, registerProviderCode,
 	createTime, updateTime, isDeleted
-) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, 0, ?, '', ?, ?, NOW(), NOW(), 0)`,
+) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, 0, ?, '', ?, ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.AccountName), strings.TrimSpace(record.NickName),
 		record.Status, strings.TrimSpace(record.Email), nullableString(record.Avatar),
 		nullableString(record.RegisterPlatformCode), nullableString(record.RegisterProviderCode))
@@ -448,7 +448,7 @@ INSERT INTO sys_user (
 	id, userAccount, nickName, status, creatorId, updaterId, userPhone, userEmail,
 	userGender, userAvatar, userProfile, registerPlatformCode, registerProviderCode,
 	createTime, updateTime, isDeleted
-) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, 0, '', '', ?, ?, NOW(), NOW(), 0)`,
+) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, 0, '', '', ?, ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.AccountName), strings.TrimSpace(record.NickName),
 		record.Status, strings.TrimSpace(record.Email), nullableString(record.RegisterPlatformCode),
 		nullableString(record.RegisterProviderCode))
@@ -459,7 +459,7 @@ func (r *Repository) UpdateAdminUser(ctx context.Context, record domain.AdminUse
 		return nil
 	}
 	sets := []string{"nickName = ?", "userEmail = ?", "userPhone = ?", "updaterId = ?", "updateTime = NOW()"}
-	args := []any{strings.TrimSpace(record.NickName), nullableString(record.Email), nullableString(record.Phone), nullableInt64(record.OperatorID)}
+	args := []any{strings.TrimSpace(record.NickName), strings.TrimSpace(record.Email), nullableString(record.Phone), nullableInt64(record.OperatorID)}
 	if record.Gender != nil {
 		sets = append(sets, "userGender = ?")
 		args = append(args, *record.Gender)

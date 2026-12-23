@@ -8,7 +8,7 @@ var userPostgresIdentifiers = []string{
 	"userAccount", "nickName", "creatorId", "updaterId", "userPhone",
 	"userEmail", "userGender", "userAvatar", "userProfile", "unsealTime",
 	"deletionTime", "createTime", "updateTime", "isDeleted", "statusVersion",
-	"statusCommandHash",
+	"statusCommandHash", "registerPlatformCode", "registerProviderCode",
 
 	"userId", "roleId", "orgId", "deptId", "postId", "isPrimary",
 	"parentId", "sortOrder", "leaderUserId",

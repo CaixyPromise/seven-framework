@@ -3,6 +3,7 @@ package governance
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 	"go.uber.org/zap"
 )
@@ -113,6 +116,7 @@ func TestDG1MigrationHistory(t *testing.T) {
 		assertLatestHistoryForwardOnlyDownRejected(t, ctx, provider.DB(), migrationsDir)
 		assertRetainedCamelCaseRoundTrip(t, ctx, provider.DB(), plan.Dialect)
 		assertFinalDatabaseContracts(t, ctx, provider.DB(), plan.Dialect)
+		assertCredentialScope(t, ctx, provider.DB(), plan.Dialect)
 		return
 	}
 	if mode == "upgrade" {
@@ -141,6 +145,7 @@ func TestDG1MigrationHistory(t *testing.T) {
 	}
 	assertRetainedCamelCaseRoundTrip(t, ctx, provider.DB(), plan.Dialect)
 	assertFinalDatabaseContracts(t, ctx, provider.DB(), plan.Dialect)
+	assertCredentialScope(t, ctx, provider.DB(), plan.Dialect)
 }
 
 func TestDG3ContractMigration(t *testing.T) {
@@ -259,21 +264,16 @@ func assertForwardOnlyDownRejected(t *testing.T, ctx context.Context, db *sql.DB
 	}
 }
 
-// assertLatestHistoryForwardOnlyDownRejected walks back the two currently
-// reversible configuration-asset migrations before checking the existing DG5
-// forward-only boundary. It then reapplies the complete history so this
-// acceptance path also proves that a safe Down followed by forward recovery
-// returns to the exact latest version.
+// Exercise the reversible suffix on a fixture with no conflicting credentials,
+// then verify the cache-refresh boundary and restore the latest schema.
 func assertLatestHistoryForwardOnlyDownRejected(t *testing.T, ctx context.Context, db *sql.DB, migrationsDir string) {
 	t.Helper()
 	latestVersion, err := goose.GetDBVersionContext(ctx, db)
 	if err != nil {
 		t.Fatalf("read latest version before rollback boundary check: %v", err)
 	}
-	for range 2 {
-		if err := goose.DownContext(ctx, db, migrationsDir); err != nil {
-			t.Fatalf("apply safe configuration-asset Down before forward-only boundary: %v", err)
-		}
+	if err := goose.DownToContext(ctx, db, migrationsDir, dg5CacheRefreshPermission); err != nil {
+		t.Fatalf("roll back to cache-refresh boundary: %v", err)
 	}
 	boundaryVersion, err := goose.GetDBVersionContext(ctx, db)
 	if err != nil {
@@ -447,4 +447,41 @@ type queryRower interface {
 type execQueryRower interface {
 	queryRower
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+// Exercise the installed indexes, including the global lookup used by passkeys.
+func assertCredentialScope(t *testing.T, ctx context.Context, db *sql.DB, dialect string) {
+	t.Helper()
+	insert := "INSERT INTO sys_user_credential (id, userId, credentialType, credentialKey) VALUES (?, ?, ?, ?)"
+	if dialect == "postgres" {
+		insert = `INSERT INTO sys_user_credential (id, "userId", "credentialType", "credentialKey") VALUES ($1, $2, $3, $4)`
+	}
+	for _, kind := range []string{"PASSWORD", "TOTP", "PASSKEY"} {
+		t.Run(kind, func(t *testing.T) {
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			key := "PRIMARY"
+			if kind == "PASSKEY" {
+				key = "shared-device-key"
+			}
+			if _, err := tx.ExecContext(ctx, insert, 81001, 91001, kind, key); err != nil {
+				t.Fatal(err)
+			}
+			if kind != "PASSKEY" {
+				if _, err := tx.ExecContext(ctx, insert, 81002, 91002, kind, key); err != nil {
+					t.Fatalf("second user must have a separate %s slot: %v", kind, err)
+				}
+			}
+			// Same user's second PRIMARY or another user's copy of a passkey.
+			_, err = tx.ExecContext(ctx, insert, 81003, 91002, kind, key)
+			var my *mysql.MySQLError
+			var pg *pgconn.PgError
+			if !(errors.As(err, &my) && my.Number == 1062 || errors.As(err, &pg) && pg.Code == "23505") {
+				t.Fatalf("expected duplicate %s rejection, got %v", kind, err)
+			}
+		})
+	}
 }

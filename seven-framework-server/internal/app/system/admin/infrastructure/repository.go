@@ -12,8 +12,14 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
+var operationLogSQL = store.MustNewPostgresRenderer([]string{
+	"userId", "userName", "nickName", "operationType", "operationDesc", "methodName", "requestMethod", "requestUrl",
+	"traceId", "requestParams", "responseResult", "requestIp", "requestLocation", "userAgent", "operationTime",
+	"executionTime", "errorMsg", "createTime", "updateTime", "isDeleted",
+}, "isDeleted")
+
 type Repository struct {
-	db store.SQLX
+	db *sqlx.DB
 }
 
 func NewRepository(provider store.Provider) (*Repository, error) {
@@ -24,7 +30,7 @@ func NewRepository(provider store.Provider) (*Repository, error) {
 }
 
 func (r *Repository) executor(ctx context.Context) store.SQLX {
-	return store.SQLXExecutor(ctx, r.db)
+	return operationLogSQL.Executor(ctx, r.db)
 }
 
 func (r *Repository) requireExecutor(ctx context.Context) (store.SQLX, error) {
@@ -59,7 +65,7 @@ type operationLogRow struct {
 	ErrorMsg        sql.NullString `db:"errorMsg"`
 	CreateTime      sql.NullTime   `db:"createTime"`
 	UpdateTime      sql.NullTime   `db:"updateTime"`
-	IsDeleted       int            `db:"isDeleted"`
+	IsDeleted       bool           `db:"isDeleted"`
 }
 
 func (r *Repository) InsertOperationLog(ctx context.Context, item *domain.OperationLog) (int64, error) {
@@ -67,12 +73,13 @@ func (r *Repository) InsertOperationLog(ctx context.Context, item *domain.Operat
 	if err != nil {
 		return 0, err
 	}
-	result, err := exec.ExecContext(ctx, exec.Rebind(`
+	query := exec.Rebind(`
 INSERT INTO sys_operation_log (
 	userId, userName, nickName, operationType, operationDesc, methodName, requestMethod, requestUrl,
 	traceId, requestParams, responseResult, requestIp, requestLocation, userAgent, browser, os, operationTime,
 	executionTime, status, errorMsg, createTime, updateTime, isDeleted
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	args := []any{
 		nullIfZero(item.UserID),
 		nullIfBlank(item.UserName),
 		nullIfBlank(item.NickName),
@@ -95,8 +102,16 @@ INSERT INTO sys_operation_log (
 		nullIfBlank(item.ErrorMsg),
 		timeOrNow(item.CreateTime),
 		timeOrNow(item.UpdateTime),
-		item.IsDeleted,
-	)
+		item.IsDeleted != 0,
+	}
+	if store.IsPostgres(r.db) {
+		var id int64
+		if err := exec.QueryRowxContext(ctx, query+" RETURNING id", args...).Scan(&id); err != nil {
+			return 0, fmt.Errorf("insert operation log: %w", err)
+		}
+		return id, nil
+	}
+	result, err := exec.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("insert operation log: %w", err)
 	}
@@ -232,6 +247,10 @@ func (r *Repository) DeleteOperationLogsByTimeRange(ctx context.Context, start, 
 }
 
 func mapOperationLog(row operationLogRow) domain.OperationLog {
+	deleted := 0
+	if row.IsDeleted {
+		deleted = 1
+	}
 	return domain.OperationLog{
 		ID:              row.ID,
 		UserID:          nullableInt64(row.UserID),
@@ -256,7 +275,7 @@ func mapOperationLog(row operationLogRow) domain.OperationLog {
 		ErrorMsg:        nullableString(row.ErrorMsg),
 		CreateTime:      nullableTime(row.CreateTime),
 		UpdateTime:      nullableTime(row.UpdateTime),
-		IsDeleted:       row.IsDeleted,
+		IsDeleted:       deleted,
 	}
 }
 
