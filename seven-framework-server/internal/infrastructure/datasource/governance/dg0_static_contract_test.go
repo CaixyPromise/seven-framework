@@ -21,10 +21,18 @@ import (
 // their separately reviewed DG4 rename batch.
 const dg0LegacyMigrationCutoff int64 = 20260730160000
 
+// The registry owns physical table names. Keep the optional schema separate
+// for matching COMMENT ON TABLE to its CREATE TABLE.
+const (
+	dg0Identifier     = `["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?`
+	dg0QualifiedTable = `(?:["\x60]?([A-Za-z_][A-Za-z0-9_]*)["\x60]?\s*\.\s*)?["\x60]?([A-Za-z_][A-Za-z0-9_]*)["\x60]?`
+	dg0SourceTable    = `(?:` + dg0Identifier + `\s*\.\s*)?` + dg0Identifier
+)
+
 var (
-	dg0CreateTablePattern           = regexp.MustCompile(`(?im)\bCREATE\s+(?:(?:UNLOGGED|TEMP(?:ORARY)?)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:(?:["\x60]?public["\x60]?)\.)?["\x60]?([A-Za-z_][A-Za-z0-9_]*)["\x60]?`)
-	dg0AlterRenamePattern           = regexp.MustCompile(`(?im)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?)\.)?["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?\s+RENAME\s+TO\s+(?:(?:["\x60]?public["\x60]?)\.)?["\x60]?([A-Za-z_][A-Za-z0-9_]*)["\x60]?`)
-	dg0RenameTablePattern           = regexp.MustCompile(`(?im)(?:\bRENAME\s+TABLE|,)\s*(?:(?:["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?)\.)?["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?\s+TO\s+(?:(?:["\x60]?public["\x60]?)\.)?["\x60]?([A-Za-z_][A-Za-z0-9_]*)["\x60]?`)
+	dg0CreateTablePattern           = regexp.MustCompile(`(?i)\bCREATE\s+(?:(?:UNLOGGED|TEMP(?:ORARY)?)\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?` + dg0QualifiedTable)
+	dg0AlterRenamePattern           = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?` + dg0SourceTable + `\s+RENAME\s+TO\s+` + dg0QualifiedTable)
+	dg0RenameTablePattern           = regexp.MustCompile(`(?i)(?:\bRENAME\s+TABLE|,)\s*` + dg0SourceTable + `\s+TO\s+` + dg0QualifiedTable)
 	dg0ForeignKeyDeclarationPattern = regexp.MustCompile(`(?im)\bFOREIGN\s+KEY\s*\(`)
 	dg0ForeignKeyReferencePattern   = regexp.MustCompile(`(?im)\bREFERENCES\s+(?:(?:["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?)\.)?["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?\s*\(`)
 	dg0TextIDColumnPattern          = regexp.MustCompile(`(?im)["\x60]?([A-Za-z_][A-Za-z0-9_]*(?:_id|id)|id)["\x60]?\s+(?:TINYTEXT|MEDIUMTEXT|LONGTEXT|TEXT)\b`)
@@ -212,6 +220,10 @@ func dg0FutureMigrationViolations(root string) ([]string, error) {
 		}
 		stripped := dg0StripSQLComments(string(content))
 		relative, _ := filepath.Rel(root, migration)
+		dialect := filepath.Base(filepath.Dir(migration))
+		for _, table := range missingTableComments(string(content), dialect) {
+			violations = append(violations, fmt.Sprintf("%s missing table comment for %s", filepath.ToSlash(relative), table))
+		}
 		for _, table := range dg0PhysicalTableTargets(stripped) {
 			if !lowerSnakeTablePattern.MatchString(table) {
 				violations = append(violations, fmt.Sprintf("%s creates or renames a physical table to %q; new targets must be lower snake_case", filepath.ToSlash(relative), table))
@@ -311,9 +323,7 @@ func dg0PhysicalTableTargets(sqlText string) []string {
 	result := make([]string, 0)
 	for _, pattern := range []*regexp.Regexp{dg0CreateTablePattern, dg0AlterRenamePattern, dg0RenameTablePattern} {
 		for _, match := range pattern.FindAllStringSubmatch(sqlText, -1) {
-			if len(match) > 1 {
-				result = append(result, match[1])
-			}
+			result = append(result, match[2])
 		}
 	}
 	return result
@@ -632,9 +642,9 @@ func dg0SystemSchema(schema string) bool {
 func TestDG0MigrationTableAndForeignKeyDetectors(t *testing.T) {
 	source := `
 -- CREATE TABLE ignoredLegacy (id bigint);
-CREATE TABLE sys_order (id bigint);
-ALTER TABLE sys_order RENAME TO sys_order_archive;
-RENAME TABLE sys_order_archive TO sys_order_history, sys_order_history TO sys_order_final;
+CREATE TABLE IF NOT EXISTS "tenant" . "sys_order" (id bigint);
+ALTER TABLE tenant.sys_order RENAME TO sys_order_archive;
+RENAME TABLE sys_order_archive TO archive.sys_order_history, archive.sys_order_history TO sys_order_final;
 /* FOREIGN KEY (user_id) REFERENCES sys_user(id) */
 `
 	targets := dg0PhysicalTableTargets(dg0StripSQLComments(source))

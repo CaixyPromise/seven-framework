@@ -68,6 +68,39 @@ Every later Go-owned MySQL or PostgreSQL migration is checked before merge:
 forward-only rule. It intentionally scans only versioned source migrations,
 not generated historical baselines.
 
+## Generated table migrations
+
+Generate matching versions in `migrations/mysql` and `migrations/postgres`.
+Register the unqualified physical name in `future_table_registry.csv` with
+its owner, batch, creation version and contract. Use camelCase columns.
+Each static CREATE TABLE needs a non-empty table description in the same
+Goose Up section. A column description alone is insufficient.
+
+MySQL example
+
+```sql
+CREATE TABLE IF NOT EXISTS project_pin (
+  userId BIGINT NOT NULL,
+  projectId BIGINT NOT NULL,
+  PRIMARY KEY (userId, projectId)
+) ENGINE=InnoDB COMMENT='Projects pinned by each user';
+```
+
+PostgreSQL example
+
+```sql
+CREATE TABLE IF NOT EXISTS "public"."project_pin" (
+  "userId" bigint NOT NULL,
+  "projectId" bigint NOT NULL,
+  PRIMARY KEY ("userId", "projectId")
+);
+COMMENT ON TABLE public.project_pin IS 'Projects pinned by each user';
+```
+
+Qualify both PostgreSQL statements with the same schema. An omitted schema
+defaults to `public` in the checker. Run `./scripts/check-database-contracts.sh`
+from the repository root, then test the migrations on both database engines.
+
 ## Command SQL dialect contracts
 
 Every production Go source file below `cmd/` containing a raw SQL statement

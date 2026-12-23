@@ -12,10 +12,7 @@ import (
 
 const dg1RegistryCutoff int64 = dg0LegacyMigrationCutoff
 
-var (
-	lowerSnakeTablePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
-	createTablePattern     = regexp.MustCompile(`(?im)CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+(?:"public"\.)?"?([A-Za-z_][A-Za-z0-9_]*)"?`)
-)
+var lowerSnakeTablePattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 func TestDG1TableRegistryCoversCheckpointSchema(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
@@ -123,8 +120,8 @@ func collectCheckpointPostgresTables(t *testing.T, root string) map[string]struc
 		if err != nil {
 			t.Fatalf("read migration %s: %v", path, err)
 		}
-		for _, match := range createTablePattern.FindAllStringSubmatch(string(payload), -1) {
-			result[match[1]] = struct{}{}
+		for _, match := range dg0CreateTablePattern.FindAllStringSubmatch(dg0StripSQLComments(string(payload)), -1) {
+			result[match[2]] = struct{}{}
 		}
 	}
 	return result
