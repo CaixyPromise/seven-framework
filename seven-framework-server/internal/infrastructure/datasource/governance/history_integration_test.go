@@ -32,9 +32,9 @@ func TestDG1MigrationHistory(t *testing.T) {
 		t.Skip("set DG1_DATABASE_GOVERNANCE_ACCEPTANCE=clean|upgrade|forward-recovery|dg3-foreign-key-present for the exact isolated database")
 	}
 
-	configDir, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "configs"))
-	if err != nil {
-		t.Fatalf("resolve config directory: %v", err)
+	configDir := os.Getenv("DG1_DATABASE_GOVERNANCE_CONFIG_DIR")
+	if configDir == "" {
+		configDir = filepath.Join("..", "..", "..", "..", "configs")
 	}
 	cfg, err := config.Load(configDir)
 	if err != nil {

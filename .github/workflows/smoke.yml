@@ -1,0 +1,79 @@
+name: Database and login smoke tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/smoke.yml'
+      - '.github/workflows/release.yml'
+      - 'Makefile'
+      - 'go.work*'
+      - 'scripts/dev/init-local.sh'
+      - 'seven-framework-server/go.*'
+      - 'seven-framework-server/cmd/**'
+      - 'seven-framework-server/migrations/**'
+      - 'seven-framework-server/test/smoke/**'
+      - 'seven-framework-server/internal/bootstrap/**'
+      - 'seven-framework-server/internal/infrastructure/datasource/**'
+      - 'seven-framework-server/internal/shared/config/**'
+      - 'seven-framework-server/internal/app/challenge/**'
+      - 'seven-framework-server/internal/app/setup/**'
+      - 'seven-framework-server/internal/app/authorization/**'
+      - 'seven-framework-server/internal/app/credential/**'
+      - 'seven-framework-server/internal/app/login/**'
+      - 'seven-framework-server/internal/app/sso/**'
+      - 'seven-framework-server/internal/app/platform/**'
+      - 'seven-framework-server/internal/app/system/user/**'
+      - '!**/*.md'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/smoke.yml'
+      - '.github/workflows/release.yml'
+      - 'Makefile'
+      - 'go.work*'
+      - 'scripts/dev/init-local.sh'
+      - 'seven-framework-server/go.*'
+      - 'seven-framework-server/cmd/**'
+      - 'seven-framework-server/migrations/**'
+      - 'seven-framework-server/test/smoke/**'
+      - 'seven-framework-server/internal/bootstrap/**'
+      - 'seven-framework-server/internal/infrastructure/datasource/**'
+      - 'seven-framework-server/internal/shared/config/**'
+      - 'seven-framework-server/internal/app/challenge/**'
+      - 'seven-framework-server/internal/app/setup/**'
+      - 'seven-framework-server/internal/app/authorization/**'
+      - 'seven-framework-server/internal/app/credential/**'
+      - 'seven-framework-server/internal/app/login/**'
+      - 'seven-framework-server/internal/app/sso/**'
+      - 'seven-framework-server/internal/app/platform/**'
+      - 'seven-framework-server/internal/app/system/user/**'
+      - '!**/*.md'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: seven-framework-server/go.mod
+          cache-dependency-path: seven-framework-server/go.sum
+      - name: Prepare database binaries
+        run: |
+          # Match the clean-install dump (PG 18, including transaction_timeout).
+          if ! command -v mysqld || ! test -x /usr/lib/postgresql/18/bin/initdb; then
+            sudo apt-get update
+            if ! apt-cache show postgresql-18 > /dev/null 2>&1; then
+              sudo apt-get install -y postgresql-common
+              sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+            fi
+            sudo apt-get install -y mysql-server-core-8.0 postgresql-18
+          fi
+          echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
+      - run: make smoke-test

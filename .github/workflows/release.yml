@@ -9,7 +9,13 @@ permissions:
   contents: write
 
 jobs:
+  smoke:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/smoke.yml
+
   package:
+    needs: smoke
     strategy:
       fail-fast: false
       matrix:

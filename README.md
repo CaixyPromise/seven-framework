@@ -100,7 +100,7 @@ The Web project is private package metadata and is not published to npm. Officia
 - Go 1.25 or newer
 - Node.js 20.19 or newer
 - pnpm 10
-- MySQL 8 or PostgreSQL 16 for persistent storage
+- MySQL 8 or PostgreSQL 18 for a fresh installation (the PostgreSQL baseline sets `transaction_timeout`)
 - Redis and RabbitMQ only when the corresponding optional features are enabled
 
 The public example configuration is intentionally safe-off. Setup, login, Redis, RabbitMQ, file processing, external providers, Docker administration, and federation capabilities become available only when their required configuration and dependencies are present.
@@ -163,7 +163,16 @@ make check
 make release VERSION=0.1.0
 ```
 
-The repository checks include Go tests and race targets, Web type/lint/build checks, DDD import-boundary enforcement, migration-history validation for both SQL dialects, and database contracts that prohibit foreign keys and unbounded text identifier columns.
+`make check` runs the Go and Web checks without starting database servers.
+Use `make db-check` for a quick static check of migration rules.
+
+Run `make smoke-test` to verify fresh installation, upgrade, recovery and
+two independent password logins. To run one engine, append `SMOKE_DB=mysql`
+or `SMOKE_DB=postgres`. Use a non-root macOS or Linux shell with OpenSSL and
+the selected binaries on PATH (MySQL 8 `mysqld`, PostgreSQL 18 `initdb` and
+`postgres`). Each run creates private temporary databases and a local API
+with in-memory Redis, then removes them. No local configuration is needed.
+GitHub runs both engines for relevant changes and before release packaging.
 
 See [configuration](docs/configuration.md), [database migration](docs/migration.md), [deployment](docs/deployment.md), and [architecture](docs/architecture.md) for the operational contract.
 
