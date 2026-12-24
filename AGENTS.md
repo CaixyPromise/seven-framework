@@ -28,6 +28,9 @@ The Go service lives in seven-framework-server and the web app in seven-framewor
 
 ## Verification
 
+- Keep the source minimum in go.mod and go.work aligned. Pin CI and release
+  patches in .github/go-version. Test a lower minimum with that actual compiler
+  and scan its dependencies using the release toolchain before changing it.
 - Run `make db-check` for SQL changes. It checks migration rules without a database.
 - Run `make smoke-test` after changing migrations, startup, users, roles,
   credentials or login. It tests fresh installation, upgrade, recovery and

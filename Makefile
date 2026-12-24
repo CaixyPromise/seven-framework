@@ -3,6 +3,7 @@ SHELL := /bin/bash
 ROOT_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 SERVER_DIR := $(ROOT_DIR)seven-framework-server
 WEB_DIR := $(ROOT_DIR)seven-framework-web
+include $(ROOT_DIR)scripts/go-toolchain.mk
 VERSION ?= dev
 SMOKE_DB ?= all
 

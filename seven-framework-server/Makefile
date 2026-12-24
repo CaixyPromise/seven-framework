@@ -4,6 +4,7 @@ APP_NAME := seven-framework-server
 MODULE_PATH := github.com/CaixyPromise/seven-framework/seven-framework-server
 CMD_PATH := ./cmd/seven-framework-server
 ROOT_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+include $(ROOT_DIR)../scripts/go-toolchain.mk
 OUTPUT_DIR := $(ROOT_DIR)output
 BIN_DIR := $(OUTPUT_DIR)/bin
 
@@ -61,7 +62,7 @@ build: build-release
 
 build-release:
 	@mkdir -p "$(BIN_DIR)"
-	cd "$(ROOT_DIR)" && CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(BUILD_FLAGS) -ldflags "$(RELEASE_LDFLAGS)" -o "$(BIN_DIR)/$(APP_NAME)" $(CMD_PATH)
+	cd "$(ROOT_DIR)" && GOTOOLCHAIN=$(SEVEN_RELEASE_GO) CGO_ENABLED=$(CGO_ENABLED) $(GO) build $(BUILD_FLAGS) -ldflags "$(RELEASE_LDFLAGS)" -o "$(BIN_DIR)/$(APP_NAME)" $(CMD_PATH)
 	@echo "Built $(BIN_DIR)/$(APP_NAME)"
 
 run:

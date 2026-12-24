@@ -97,7 +97,7 @@ The Web project is private package metadata and is not published to npm. Officia
 
 ## Prerequisites
 
-- Go 1.26.12 or newer
+- Go 1.26.0 or newer for source builds. Use a current security patch for deployment.
 - Node.js 20.19 or newer
 - pnpm 10
 - MySQL 8 or PostgreSQL 18 for a fresh installation (the PostgreSQL baseline sets `transaction_timeout`)
@@ -106,6 +106,17 @@ The Web project is private package metadata and is not published to npm. Officia
 The public example configuration is intentionally safe-off. Setup, login, Redis, RabbitMQ, file processing, external providers, Docker administration, and federation capabilities become available only when their required configuration and dependencies are present.
 
 ## Source development
+
+The module and workspace declare only the source minimum. With Go 1.25
+installed and automatic toolchain selection enabled, use the Make targets
+below. They reuse the patched Go compiler from the cache or download it once,
+without changing the system installation. Go 1.25 alone cannot compile the
+current dependencies. With automatic switching disabled, install a compatible
+compiler first. Direct `go` commands follow Go's normal selection rules.
+
+CI and release builds use the exact patch in [.github/go-version](.github/go-version).
+Update that file for security patches. Raise the source minimum only when
+required by code or dependencies.
 
 Create a complete local configuration without committing it. The command
 generates owner-only local keys, enables setup/login/SSO and Redis, and never

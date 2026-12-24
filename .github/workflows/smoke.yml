@@ -7,6 +7,9 @@ on:
     paths:
       - '.github/workflows/smoke.yml'
       - '.github/workflows/release.yml'
+      - '.github/go-version'
+      - 'scripts/go-toolchain.mk'
+      - 'seven-framework-server/Makefile'
       - 'Makefile'
       - 'go.work*'
       - 'scripts/dev/init-local.sh'
@@ -31,6 +34,9 @@ on:
     paths:
       - '.github/workflows/smoke.yml'
       - '.github/workflows/release.yml'
+      - '.github/go-version'
+      - 'scripts/go-toolchain.mk'
+      - 'seven-framework-server/Makefile'
       - 'Makefile'
       - 'go.work*'
       - 'scripts/dev/init-local.sh'
@@ -54,6 +60,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   smoke:
     runs-on: ubuntu-24.04
@@ -62,7 +71,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: seven-framework-server/go.mod
+          go-version-file: .github/go-version
           cache-dependency-path: seven-framework-server/go.sum
       - name: Prepare database binaries
         run: |

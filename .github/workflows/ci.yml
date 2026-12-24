@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   server:
     runs-on: ubuntu-latest
@@ -15,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: seven-framework-server/go.mod
+          go-version-file: .github/go-version
           cache-dependency-path: seven-framework-server/go.sum
       - name: Check formatting
         run: make -C seven-framework-server fmt-check
@@ -83,7 +86,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version-file: seven-framework-server/go.mod
+          go-version-file: .github/go-version
           cache: false
       - name: Scan complete Git history for secrets
         run: |

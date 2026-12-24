@@ -8,6 +8,9 @@ on:
 permissions:
   contents: write
 
+env:
+  GOTOOLCHAIN: local
+
 jobs:
   smoke:
     permissions:
@@ -35,7 +38,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
-          go-version-file: seven-framework-server/go.mod
+          go-version-file: .github/go-version
           cache-dependency-path: seven-framework-server/go.sum
       - uses: pnpm/action-setup@v4
         with:

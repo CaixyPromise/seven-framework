@@ -7,6 +7,12 @@ if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z._-]*$ ]]; then
   echo "invalid version: use only letters, numbers, dots, underscores, and hyphens" >&2
   exit 2
 fi
+# Keep local release archives on the same patched toolchain as CI.
+export GOTOOLCHAIN="go$(cat "$root_dir/.github/go-version")"
+if [[ "$(go env GOVERSION)" != "$GOTOOLCHAIN" ]]; then
+  echo "release requires $GOTOOLCHAIN" >&2
+  exit 1
+fi
 goos="${GOOS:-$(go env GOOS)}"
 goarch="${GOARCH:-$(go env GOARCH)}"
 # GOOS/GOARCH describe the release target, but any Go-based build tools must
