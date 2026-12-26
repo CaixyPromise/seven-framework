@@ -65,8 +65,16 @@ jobs:
             dist/release/*.tar.gz.sha256
           if-no-files-found: error
 
-  publish:
+  verify-package:
     needs: package
+    permissions:
+      contents: read
+    uses: ./.github/workflows/smoke.yml
+    with:
+      release_artifact: seven-framework-server-linux-amd64
+
+  publish:
+    needs: verify-package
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

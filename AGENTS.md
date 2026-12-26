@@ -13,6 +13,7 @@ The Go service lives in seven-framework-server and the web app in seven-framewor
 
 ## Database changes
 
+- Start with `make db-new NAME=create_project` and complete both SQL templates.
 - Add matching Goose migrations with the same version and name in
   seven-framework-server/migrations/mysql and migrations/postgres.
   Leave published migrations and baselines intact.
@@ -34,7 +35,8 @@ The Go service lives in seven-framework-server and the web app in seven-framewor
 - Run `make db-check` for SQL changes. It checks migration rules without a database.
 - Run `make smoke-test` after changing migrations, startup, users, roles,
   credentials or login. It tests fresh installation, upgrade, recovery and
-  two independent password logins on MySQL and PostgreSQL.
+  two independent password logins, grants and revocation on MySQL and PostgreSQL.
+- For packaging changes run `make release` and `make release-test` on the target platform.
 - Use `make smoke-test SMOKE_DB=mysql` or `make smoke-test SMOKE_DB=postgres`
   for a quick local iteration. Report which engine was actually tested.
 - Run as a non-root user on macOS or Linux with Go, Bash, OpenSSL and the

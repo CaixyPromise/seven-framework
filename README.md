@@ -131,6 +131,11 @@ PostgreSQL is also supported through `--postgres-dsn`. Pass
 `--rabbitmq-url` only when local notification/outbox consumption is required.
 The public example intentionally remains safe-off.
 
+Run `make doctor` after setup. It checks Go, Node.js, pnpm, OpenSSL, the
+local configuration, API port, database login and enabled Redis or RabbitMQ
+connections (port only for RabbitMQ). It does not run migrations or start
+the application. Set `SEVEN_FRAMEWORK_LOCAL_DIR` to check another local setup.
+
 For manually managed configuration, set sensitive values through environment
 variables. Viper maps configuration keys to uppercase underscore names; for example:
 
@@ -175,15 +180,22 @@ make release VERSION=0.1.0
 ```
 
 `make check` runs the Go and Web checks without starting database servers.
-Use `make db-check` for a quick static check of migration rules.
+Use `make db-new NAME=create_project` to generate a matching pair of SQL
+templates. Complete both files and run `make db-check` to check migration rules.
 
 Run `make smoke-test` to verify fresh installation, upgrade, recovery and
-two independent password logins. To run one engine, append `SMOKE_DB=mysql`
+two independent password logins, permission grants and revocation. To run one engine, append `SMOKE_DB=mysql`
 or `SMOKE_DB=postgres`. Use a non-root macOS or Linux shell with OpenSSL and
 the selected binaries on PATH (MySQL 8 `mysqld`, PostgreSQL 18 `initdb` and
 `postgres`). Each run creates private temporary databases and a local API
 with in-memory Redis, then removes them. No local configuration is needed.
 GitHub runs both engines for relevant changes and before release packaging.
+
+After `make release VERSION=0.1.0`, run `make release-test VERSION=0.1.0` on
+the same platform. It verifies checksums, extracts the archive and starts
+the packaged service against each empty database using only the packaged
+migrations. The release workflow requires this test on Linux amd64 before
+publishing. Every platform also checks its staged files against source SQL.
 
 See [configuration](docs/configuration.md), [database migration](docs/migration.md), [deployment](docs/deployment.md), and [architecture](docs/architecture.md) for the operational contract.
 

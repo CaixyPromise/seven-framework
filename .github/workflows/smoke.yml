@@ -2,6 +2,10 @@ name: Database and login smoke tests
 
 on:
   workflow_call:
+    inputs:
+      release_artifact:
+        type: string
+        default: ''
   workflow_dispatch:
   pull_request:
     paths:
@@ -13,6 +17,7 @@ on:
       - 'Makefile'
       - 'go.work*'
       - 'scripts/dev/init-local.sh'
+      - 'scripts/release/**'
       - 'seven-framework-server/go.*'
       - 'seven-framework-server/cmd/**'
       - 'seven-framework-server/migrations/**'
@@ -40,6 +45,7 @@ on:
       - 'Makefile'
       - 'go.work*'
       - 'scripts/dev/init-local.sh'
+      - 'scripts/release/**'
       - 'seven-framework-server/go.*'
       - 'seven-framework-server/cmd/**'
       - 'seven-framework-server/migrations/**'
@@ -85,4 +91,12 @@ jobs:
             sudo apt-get install -y mysql-server-core-8.0 postgresql-18
           fi
           echo /usr/lib/postgresql/18/bin >> "$GITHUB_PATH"
-      - run: make smoke-test
+      - if: inputs.release_artifact == ''
+        run: make smoke-test
+      - if: inputs.release_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.release_artifact }}
+          path: dist/release
+      - if: inputs.release_artifact != ''
+        run: make release-test VERSION="${GITHUB_REF_NAME#v}"

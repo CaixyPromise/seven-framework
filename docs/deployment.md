@@ -9,6 +9,7 @@ bin/seven-framework-server
 configs/application.example.yaml
 migrations/mysql
 migrations/postgres
+migrations/postgres-baseline
 web/dist
 deploy/nginx/seven-framework.conf.example
 LICENSE

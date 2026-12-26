@@ -16,7 +16,7 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_DATE ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 CONFIG_DIR ?= $(ROOT_DIR)configs
 MIGRATIONS_DIR ?= $(ROOT_DIR)migrations
-MIGRATION_NAME ?= change_me
+MIGRATION_NAME ?=
 NAME ?= $(MIGRATION_NAME)
 
 BUILD_FLAGS := -trimpath
@@ -36,6 +36,7 @@ help:
 	@echo "  make build-release  Build the public server binary"
 	@echo "  make run            Start the service from the source tree"
 	@echo "  make run-local      Start with the ignored .local development config"
+	@echo "  make migrate-create NAME=x  Create matching SQL files for both databases"
 	@echo "  make migrate-up     Apply migrations"
 
 tidy:
@@ -83,8 +84,9 @@ migrate-status:
 migrate-version:
 	cd "$(ROOT_DIR)" && $(GO) run $(CMD_PATH) migrate --home "$(ROOT_DIR)" --config-dir "$(CONFIG_DIR)" --migrations-dir "$(MIGRATIONS_DIR)" version
 
+migrate-create: export NAME := $(NAME)
 migrate-create:
-	cd "$(ROOT_DIR)" && $(GO) run $(CMD_PATH) migrate --home "$(ROOT_DIR)" --config-dir "$(CONFIG_DIR)" --migrations-dir "$(MIGRATIONS_DIR)" create "$(NAME)" sql
+	"$(ROOT_DIR)../scripts/dev/new-migration.sh" "$(MIGRATIONS_DIR)"
 
 clean:
 	rm -rf "$(OUTPUT_DIR)"

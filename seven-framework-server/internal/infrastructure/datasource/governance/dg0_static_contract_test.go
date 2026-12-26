@@ -221,6 +221,9 @@ func dg0FutureMigrationViolations(root string) ([]string, error) {
 		stripped := dg0StripSQLComments(string(content))
 		relative, _ := filepath.Rel(root, migration)
 		dialect := filepath.Base(filepath.Dir(migration))
+		if strings.Contains(string(content), "TODO(db-new):") {
+			violations = append(violations, fmt.Sprintf("%s is an unfinished db-new template", relative))
+		}
 		for _, table := range missingTableComments(string(content), dialect) {
 			violations = append(violations, fmt.Sprintf("%s missing table comment for %s", filepath.ToSlash(relative), table))
 		}

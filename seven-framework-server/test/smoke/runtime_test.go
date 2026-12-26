@@ -18,7 +18,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// Only make smoke-test opts in. Build once, then use a fresh local instance
+// Both smoke targets use a fresh local instance
 // for each engine. Never read developer DSNs, .local settings or credentials.
 func TestSmoke(t *testing.T) {
 	engine, enabled := os.LookupEnv("SEVEN_SMOKE_DB")
@@ -37,8 +37,16 @@ func TestSmoke(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	check(t, err)
 	bin := t.TempDir()
-	run(t, exec.Command("go", "build", "-o", bin+"/server", "../../cmd/seven-framework-server"))
-	run(t, exec.Command("go", "test", "-c", "-o", bin+"/history", "../../internal/infrastructure/datasource/governance"))
+	release := os.Getenv("SEVEN_SMOKE_RELEASE_DIR")
+	server := bin + "/server"
+	if release == "" {
+		run(t, exec.Command("go", "build", "-o", server, "../../cmd/seven-framework-server"))
+		run(t, exec.Command("go", "build", "-o", bin+"/doctor", "../../cmd/doctor"))
+		run(t, exec.Command("go", "test", "-c", "-o", bin+"/history", "../../internal/infrastructure/datasource/governance"))
+	} else {
+		server = filepath.Join(release, "bin", "seven-framework-server")
+		t.Log("testing extracted release", server)
+	}
 
 	for _, driver := range engines {
 		t.Run(driver, func(t *testing.T) {
@@ -60,9 +68,17 @@ func TestSmoke(t *testing.T) {
 				"--redis-addr", cache.Addr(), "--server-port", port)
 			init.Env = append(init.Env, "SEVEN_FRAMEWORK_LOCAL_DIR="+dir)
 			run(t, init)
-			verifyMigrations(t, db, dir, root, bin, driver, dsn)
+			// An extracted server must discover its own home and migrations.
+			args := []string{"serve", "--config-dir", dir + "/configs"}
+			if release == "" {
+				verifyMigrations(t, db, dir, root, bin, driver, dsn)
+				args = append(args, "--home", dir, "--migrations-dir", root+"/migrations")
+			}
 			check(t, listener.Close())
-			start(t, isolated(dir, bin+"/server", "serve", "--home", dir, "--migrations-dir", root+"/migrations"), "tcp", addr)
+			if release == "" {
+				t.Log(string(run(t, isolated(dir, bin+"/doctor", dir+"/configs"))))
+			}
+			start(t, isolated(dir, server, args...), "tcp", addr)
 			verifyAccounts(t, "http://"+addr+"/api")
 		})
 	}

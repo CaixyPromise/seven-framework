@@ -54,11 +54,23 @@ CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" go build -trimpath \
   -o "$stage/bin/seven-framework-server" ./cmd/seven-framework-server
 
 cp "$root_dir/seven-framework-server/configs/application.example.yaml" "$stage/configs/"
-cp -R "$root_dir/seven-framework-server/migrations/mysql" "$stage/migrations/"
-cp -R "$root_dir/seven-framework-server/migrations/postgres" "$stage/migrations/"
+for dialect in mysql postgres postgres-baseline; do
+  cp -R "$root_dir/seven-framework-server/migrations/$dialect" "$stage/migrations/"
+done
 cp -R "$root_dir/seven-framework-web/dist" "$stage/web/"
 cp "$root_dir/deploy/nginx/seven-framework.conf.example" "$stage/deploy/nginx/"
 cp "$root_dir/LICENSE" "$root_dir/NOTICE" "$root_dir/README.md" "$stage/"
+
+# A checksum manifest alone cannot detect files omitted during staging.
+for file in bin/seven-framework-server configs/application.example.yaml web/dist/index.html; do
+  [[ -s "$stage/$file" ]] || { echo "Missing release file: $file" >&2; exit 1; }
+done
+for file in migrations/{mysql,postgres,postgres-baseline}/*.sql; do
+  [[ -s "$stage/$file" ]] && cmp "$file" "$stage/$file" || {
+    echo "Missing or changed release migration: $file" >&2
+    exit 1
+  }
+done
 
 if command -v syft >/dev/null 2>&1; then
   syft scan "dir:$stage" -o "spdx-json=$stage/sbom.spdx.json"
