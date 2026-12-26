@@ -56,6 +56,10 @@ func challengeRespondError(result *challengefacade.RespondChallengeResponse) err
 		return nil
 	}
 	reason := strings.TrimSpace(result.FailureReason)
+	// A successful intermediate step advances the challenge without issuing a proof.
+	if result.ChallengeState == "PENDING" && reason == "" && strings.TrimSpace(result.NextStepIdentifier) != "" {
+		return nil
+	}
 	switch reason {
 	case "STEP_COOLDOWN_ACTIVE", "CHALLENGE_THROTTLED":
 		return apperrors.RateLimited("验证请求过于频繁，请稍后重试").WithDetails(result)

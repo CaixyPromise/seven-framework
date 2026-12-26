@@ -1782,9 +1782,10 @@ func (r *Repository) GrantTemporaryPermission(ctx context.Context, userID int64,
 	if permissionID <= 0 {
 		return fmt.Errorf("temporary permission code not found: %s", permissionCode)
 	}
-	return r.exec(ctx, `
+	const insert = `
 INSERT INTO sys_user_permission (id, userId, permissionId, type, expireTime, source, reason, grantedBy, creatorId, updaterId, createTime, updateTime, isDeleted)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`
+	update := `
 ON DUPLICATE KEY UPDATE
 	type = VALUES(type),
 	expireTime = VALUES(expireTime),
@@ -1793,8 +1794,21 @@ ON DUPLICATE KEY UPDATE
 	grantedBy = VALUES(grantedBy),
 	updaterId = VALUES(updaterId),
 	updateTime = NOW(),
-	isDeleted = 0`,
-		nextID(), userID, permissionID, temporaryPermissionType(expireAt), expireAt, strings.TrimSpace(source), strings.TrimSpace(reason), grantedBy, grantedBy, grantedBy)
+	isDeleted = 0`
+	if r.postgres {
+		update = `
+ON CONFLICT (userId, permissionId) DO UPDATE SET
+	type = EXCLUDED.type,
+	expireTime = EXCLUDED.expireTime,
+	source = EXCLUDED.source,
+	reason = EXCLUDED.reason,
+	grantedBy = EXCLUDED.grantedBy,
+	updaterId = EXCLUDED.updaterId,
+	updateTime = NOW(),
+	isDeleted = FALSE`
+	}
+	return r.exec(ctx, insert+update,
+		nextID(), userID, permissionID, expireAt != nil, expireAt, strings.TrimSpace(source), strings.TrimSpace(reason), grantedBy, grantedBy, grantedBy)
 }
 
 func (r *Repository) RevokeTemporaryPermission(ctx context.Context, userID int64, permissionCode string) error {
@@ -1811,7 +1825,7 @@ func (r *Repository) ExtendTemporaryPermission(ctx context.Context, userID int64
 		return err
 	}
 	return r.exec(ctx, `UPDATE sys_user_permission SET expireTime = ?, type = ?, reason = ?, updateTime = NOW() WHERE userId = ? AND permissionId = ? AND isDeleted = 0`,
-		expireAt, temporaryPermissionType(expireAt), strings.TrimSpace(reason), userID, permissionID)
+		expireAt, expireAt != nil, strings.TrimSpace(reason), userID, permissionID)
 }
 
 func (r *Repository) ListUserTemporaryPermissions(ctx context.Context, userID int64) ([]domain.TemporaryPermissionRecord, error) {
@@ -1991,13 +2005,6 @@ func (r *Repository) findPermissionIDByCode(ctx context.Context, code string) (i
 		return 0, fmt.Errorf("find permission id by code: %w", err)
 	}
 	return permissionID, nil
-}
-
-func temporaryPermissionType(expireAt *time.Time) int {
-	if expireAt != nil {
-		return 1
-	}
-	return 0
 }
 
 func uniquePositiveIDs(ids []int64) []int64 {

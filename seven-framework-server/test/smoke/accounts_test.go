@@ -8,9 +8,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
+	"github.com/pquerna/otp/totp"
 )
 
 type fields = map[string]any
@@ -45,10 +49,23 @@ func verifyAccounts(t *testing.T, api string) {
 
 	member := session{t: t, api: api, device: rand.Text()}
 	member.login("smokemember", memberPassword)
-	if member.identity("smokemember") == ownerID || admin.identity("smokeowner") != ownerID {
+	memberID := member.identity("smokemember")
+	if memberID == ownerID || admin.identity("smokeowner") != ownerID {
 		t.Fatal("expected distinct identities and a stable owner session")
 	}
 	t.Log("second user signed in, both sessions retain their own identity")
+	const path = "/system/role/list"
+	admin.call(path, nil)
+	member.expect(path, nil, apperrors.CodeForbidden, nil)
+	secret := admin.bindOTP(ownerPassword)
+	admin.changePermission("grant", memberID, secret)
+	member.call(path, nil)
+	admin.changePermission("revoke", memberID, secret)
+	member.expect(path, nil, apperrors.CodeForbidden, nil)
+	if member.identity("smokemember") != memberID {
+		t.Fatal("member session changed during permission checks")
+	}
+	t.Log("role list denied, granted and revoked in the same member session")
 }
 
 func (s session) identity(username string) string {
@@ -105,6 +122,11 @@ func (s session) required(data fields, key string) string {
 
 func (s session) call(path string, input any) fields {
 	s.t.Helper()
+	return s.expect(path, input, 0, nil)
+}
+
+func (s session) expect(path string, input any, code int, headers map[string]string) fields {
+	s.t.Helper()
 	method, contentType := http.MethodGet, "application/json"
 	var body []byte
 	switch v := input.(type) {
@@ -118,6 +140,9 @@ func (s session) call(path string, input any) fields {
 	}
 	req, err := http.NewRequestWithContext(s.t.Context(), method, s.api+path, bytes.NewReader(body))
 	check(s.t, err)
+	for key, value := range headers {
+		req.Header.Set(key, value)
+	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Origin", "http://127.0.0.1:5177")
 	req.Header.Set("X-Device-Id", s.device)
@@ -140,12 +165,57 @@ func (s session) call(path string, input any) fields {
 	if strings.HasSuffix(path, "/oauth2/token") {
 		return result
 	}
-	if result["code"] != json.Number("0") {
-		s.t.Fatalf("%s: application code %v", req.URL.Path, result["code"])
+	if result["code"] != json.Number(strconv.Itoa(code)) {
+		s.t.Fatalf("%s: application code %v, want %d (%v)", req.URL.Path, result["code"], code, result["message"])
 	}
 	if path == "/user/create" && result["data"] != true {
 		s.t.Fatal("create user did not return success")
 	}
 	data, _ := result["data"].(map[string]any)
 	return data
+}
+
+// Enroll only the throwaway owner through the same password and OTP steps as the console.
+func (s session) bindOTP(password string) string {
+	challenge := s.call("/v1/mfa/challenges/start", fields{"businessAction": "MFA_OTP_BIND", "flowNonce": rand.Text()})
+	path := "/v1/challenges/" + s.required(challenge, "challengeIdentifier")
+	s.call(path+"/respond", fields{"stepIdentifier": s.required(challenge, "recommendedStepIdentifier"), "payload": fields{"userAccount": "smokeowner", "password": password}})
+	challenge = s.call(path, nil)
+	step := s.otpStep(challenge)
+	hints, _ := step["userInterfaceHints"].(map[string]any)
+	secret := s.required(hints, "secret")
+	s.respondOTP(challenge, secret)
+	return secret
+}
+
+func (s session) otpStep(challenge fields) fields {
+	steps, _ := challenge["steps"].([]any)
+	for _, raw := range steps {
+		step, _ := raw.(map[string]any)
+		if step["challengeType"] == "TIME_BASED_ONE_TIME_PASSWORD" {
+			return step
+		}
+	}
+	s.t.Fatal("no OTP step in challenge")
+	return nil
+}
+
+func (s session) respondOTP(challenge fields, secret string) string {
+	code, err := totp.GenerateCode(secret, time.Now())
+	check(s.t, err)
+	result := s.call("/v1/challenges/"+s.required(challenge, "challengeIdentifier")+"/respond", fields{
+		"stepIdentifier": s.required(s.otpStep(challenge), "stepIdentifier"),
+		"payload":        fields{"oneTimePassword": code},
+	})
+	return s.required(result, "proofToken")
+}
+
+func (s session) changePermission(action, memberID, secret string) {
+	path := "/admin/temp-permission/" + action
+	payload := fields{"userId": memberID, "permissionCode": "system:role:list", "reason": "smoke test"}
+	challenge := s.expect(path, payload, apperrors.CodeChallengeRequired, nil)
+	s.expect(path, payload, 0, map[string]string{
+		"Proof-Token": s.respondOTP(challenge, secret),
+		"Flow-Nonce":  s.required(challenge, "flowNonce"),
+	})
 }

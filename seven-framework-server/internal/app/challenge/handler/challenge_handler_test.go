@@ -158,3 +158,19 @@ var _ challengefacade.ChallengeClientFacade = (*fakeClientFacade)(nil)
 func init() {
 	_ = time.UTC
 }
+
+func TestPendingChallengeRequiresSuccessfulProgress(t *testing.T) {
+	result := &challengefacade.RespondChallengeResponse{ChallengeState: "PENDING", NextStepIdentifier: "otp"}
+	if err := challengeRespondError(result); err != nil {
+		t.Fatalf("accepted password should advance to OTP: %v", err)
+	}
+	for _, reason := range []string{"STEP_VERIFY_FAILED", "STEP_COOLDOWN_ACTIVE", "STEP_LOCKED", "unknown"} {
+		result.FailureReason = reason
+		if challengeRespondError(result) == nil {
+			t.Errorf("accepted unsuccessful step %s", reason)
+		}
+	}
+	if challengeRespondError(&challengefacade.RespondChallengeResponse{ChallengeState: "PENDING"}) == nil {
+		t.Fatal("missing next step should not count as progress")
+	}
+}
