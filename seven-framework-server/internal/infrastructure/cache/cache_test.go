@@ -165,8 +165,18 @@ func TestDefaultManagerHealthExposesSafeDG5FreshnessState(t *testing.T) {
 		t.Fatal("default manager lacks governed cache surface")
 	}
 	governed.SetFanoutHealthy(true)
+	governed.SetFreshnessGate(trustedCacheFreshnessGate{})
 	health := manager.Health(context.Background())
-	if !health.Governance.Enabled || !health.Governance.FanoutHealthy || health.Governance.ReadTrusted {
+	if health.Governance.State != "unchecked" || !health.Governance.Enabled || !health.Governance.FanoutHealthy || health.Governance.ReadTrusted {
 		t.Fatalf("expected health to show governed cache warming but not Redis-trusted yet: %+v", health.Governance)
+	}
+	governed.SetFanoutHealthy(false)
+	if got := manager.Health(context.Background()).Governance.State; got != "degraded" {
+		t.Fatalf("fanout failure during warmup: %s", got)
+	}
+	governed.SetFanoutHealthy(true)
+	mini.Close()
+	if got := manager.Health(context.Background()).Governance; got.State != "degraded" || got.ReadTrusted {
+		t.Fatalf("Redis outage during warmup: %+v", got)
 	}
 }

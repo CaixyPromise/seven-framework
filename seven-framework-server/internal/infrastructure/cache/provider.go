@@ -34,6 +34,7 @@ type HealthSnapshot struct {
 	// or business value, while still making a RabbitMQ/Redis degradation
 	// visible to the ordinary health surface.
 	Governance struct {
+		State                  string `json:"state"`
 		Enabled                bool   `json:"enabled"`
 		FanoutHealthy          bool   `json:"fanoutHealthy"`
 		RedisHealthy           bool   `json:"redisHealthy"`

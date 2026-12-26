@@ -113,7 +113,25 @@ func TestDG1MigrationHistory(t *testing.T) {
 		if baselineDir == "" {
 			assertUpgradeFixturePreserved(t, ctx, provider.DB(), plan.Dialect)
 		}
+		// A rollback and re-upgrade must preserve an operator's title and its visibility.
+		customize := `UPDATE sys_config SET "configValue" = 'Custom site', exposure = 'INTERNAL'
+			WHERE "configKey" = 'title' AND "groupId" IN
+			(SELECT id FROM sys_config_group WHERE "groupCode" = 'SEVEN_FRONTEND_METADATA')`
+		verify := `SELECT COUNT(*) FROM sys_config WHERE "configKey" = 'title'
+			AND "configValue" = 'Custom site' AND exposure = 'INTERNAL'
+			AND "groupId" IN (SELECT id FROM sys_config_group WHERE "groupCode" = 'SEVEN_FRONTEND_METADATA')`
+		if plan.Dialect == "mysql" {
+			customize = strings.ReplaceAll(customize, `"`, "")
+			verify = strings.ReplaceAll(verify, `"`, "")
+		}
+		if _, err := provider.DB().ExecContext(ctx, customize); err != nil {
+			t.Fatal(err)
+		}
 		assertLatestHistoryForwardOnlyDownRejected(t, ctx, provider.DB(), migrationsDir)
+		var preserved int
+		if err := provider.DB().QueryRowContext(ctx, verify).Scan(&preserved); err != nil || preserved != 1 {
+			t.Fatalf("custom title and access policy after upgrade: count=%d err=%v", preserved, err)
+		}
 		assertRetainedCamelCaseRoundTrip(t, ctx, provider.DB(), plan.Dialect)
 		assertFinalDatabaseContracts(t, ctx, provider.DB(), plan.Dialect)
 		assertCredentialScope(t, ctx, provider.DB(), plan.Dialect)

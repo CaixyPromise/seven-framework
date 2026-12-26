@@ -26,6 +26,13 @@ type session struct {
 
 func verifyAccounts(t *testing.T, api string) {
 	setup := session{t: t, api: api, device: rand.Text()}
+	for key, want := range map[string]string{"title": "Seven Framework", "shortTitle": "Seven", "themePrimaryColor": "blue"} {
+		item := setup.call("/config-client/SEVEN_FRONTEND_METADATA."+key, nil)
+		if item["value"] != want {
+			t.Fatalf("unexpected default for %s: %v", key, item["value"])
+		}
+	}
+	t.Log("public title, short title and theme defaults verified")
 	status := setup.call("/setup/status", nil)
 	setup.setup = setup.required(status, "setupToken")
 	ownerPassword := "Aa1!" + rand.Text()[:12]

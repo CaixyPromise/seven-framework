@@ -84,9 +84,28 @@ type GlobalRefreshGovernedCache interface {
 	EvictAllGovernedLocal(eventID string)
 }
 
+// A cold cache has no observation yet. A failed check must stay distinguishable
+// from that initial state without granting trust before the first successful read.
+type cacheObservation struct{ atomic.Uint32 }
+
+const (
+	unchecked uint32 = iota
+	passed
+	failed
+)
+
+func (o *cacheObservation) Store(ok bool) {
+	if ok {
+		o.Uint32.Store(passed)
+	} else {
+		o.Uint32.Store(failed)
+	}
+}
+
 // GovernedStatus intentionally reports only safe operational state. It never
 // includes a cached target, raw cache key, value, scope, or event identifier.
 type GovernedStatus struct {
+	State                string
 	Enabled              bool
 	FanoutHealthy        bool
 	RedisHealthy         bool
@@ -134,8 +153,8 @@ type governedLayer struct {
 	fenceEpoch uint64
 
 	fanoutHealthy    atomic.Bool
-	redisHealthy     atomic.Bool
-	freshnessHealthy atomic.Bool
+	redisHealthy     cacheObservation
+	freshnessHealthy cacheObservation
 	rejectedFanout   atomic.Uint64
 	globalEvictions  atomic.Uint64
 	targeted         *targetedGovernedLayer
@@ -638,7 +657,7 @@ func (l *governedLayer) SetFreshnessGate(gate cachepolicy.FreshnessGate) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.freshnessGate = gate
-	l.freshnessHealthy.Store(false)
+	l.freshnessHealthy.Uint32.Store(unchecked)
 	for _, entry := range cachepolicy.Catalog() {
 		l.deleteL1(entry.DataClass)
 	}
@@ -679,23 +698,32 @@ func (l *governedLayer) GovernedStatus() GovernedStatus {
 	}
 	enabled := l.provider != nil && l.provider.Configured() && l.codec != nil
 	fanoutHealthy := l.fanoutHealthy.Load()
-	redisHealthy := l.redisHealthy.Load()
-	freshnessHealthy := l.freshnessHealthy.Load()
+	redisCheck := l.redisHealthy.Load()
+	freshnessCheck := l.freshnessHealthy.Load()
 	freshnessConfigured := l.freshnessGate != nil
 	globalDirty := len(l.globalRefreshDirty)
 	globalBusy := l.globalRefreshBusy
 	globalUnsafe := l.globalRefreshUnsafe
 	l.mu.Unlock()
+	state := "healthy"
+	switch {
+	case !enabled || !freshnessConfigured || !fanoutHealthy || redisCheck == failed || freshnessCheck == failed ||
+		dirtyClasses != 0 || transitioningClasses != 0 || unsafeClasses != 0 || globalDirty != 0 || globalBusy != 0 || globalUnsafe:
+		state = "degraded"
+	case redisCheck == unchecked || freshnessCheck == unchecked:
+		state = "unchecked"
+	}
 	return GovernedStatus{
 		Enabled:                enabled,
 		FanoutHealthy:          fanoutHealthy,
-		RedisHealthy:           redisHealthy,
-		FreshnessHealthy:       freshnessHealthy,
+		State:                  state,
+		RedisHealthy:           redisCheck == passed,
+		FreshnessHealthy:       freshnessCheck == passed,
 		DirtyClasses:           dirtyClasses,
 		DirtyOverflowClasses:   dirtyOverflowClasses,
 		TransitioningClasses:   transitioningClasses,
 		UnsafeClasses:          unsafeClasses,
-		ReadTrusted:            enabled && freshnessConfigured && freshnessHealthy && fanoutHealthy && redisHealthy && dirtyClasses == 0 && transitioningClasses == 0 && unsafeClasses == 0 && globalDirty == 0 && globalBusy == 0 && !globalUnsafe,
+		ReadTrusted:            state == "healthy",
 		RejectedFanoutMessages: l.rejectedFanout.Load(),
 		GlobalRefreshEvictions: l.globalEvictions.Load(),
 	}

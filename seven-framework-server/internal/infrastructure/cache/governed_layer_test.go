@@ -302,7 +302,7 @@ func TestGovernedLayerRecoversOnlyAfterSuccessfulRetryFollowingGenerationFailure
 	if _, err := layer.AdvanceGeneration(context.Background(), "primed-generation-event", class); err != nil {
 		t.Fatalf("prime generation advance: %v", err)
 	}
-	if status := layer.GovernedStatus(); !status.ReadTrusted {
+	if status := layer.GovernedStatus(); status.State != "healthy" || !status.ReadTrusted {
 		t.Fatalf("primed governed status was not trusted: %+v", status)
 	}
 	failedCtx, cancel := context.WithCancel(context.Background())
@@ -363,7 +363,7 @@ func TestGovernedLayerBypassesCandidatesWhenGlobalFreshnessCannotBeConfirmed(t *
 		t.Fatalf("unconfirmed freshness reused a cache candidate: found=%v value=%v loads=%d err=%v", found, fresh, loads, err)
 	}
 	status := governed.GovernedStatus()
-	if status.FreshnessHealthy || status.ReadTrusted {
+	if status.State != "degraded" || status.FreshnessHealthy || status.ReadTrusted {
 		t.Fatalf("unconfirmed global freshness overstated cache health: %+v", status)
 	}
 }

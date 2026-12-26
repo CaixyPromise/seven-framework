@@ -38,6 +38,7 @@ func NewDefaultManager(cfg config.CacheConfig, provider Provider) (Manager, erro
 	options := []ManagerOption{
 		WithHealthFunc(func(ctx context.Context) HealthSnapshot {
 			snapshot := BuildHealthSnapshot(ctx, cfg, provider, l1Store, codec)
+			snapshot.Governance.State = "disabled"
 			if cfg.Governance.Enabled {
 				status := governedLayer.GovernedStatus()
 				snapshot.Governance.Enabled = status.Enabled
@@ -49,7 +50,11 @@ func NewDefaultManager(cfg config.CacheConfig, provider Provider) (Manager, erro
 				snapshot.Governance.TransitioningClasses = status.TransitioningClasses
 				snapshot.Governance.UnsafeClasses = status.UnsafeClasses
 				snapshot.Governance.RejectedFanoutMessages = status.RejectedFanoutMessages
-				snapshot.Governance.ReadTrusted = status.ReadTrusted
+				snapshot.Governance.State = status.State
+				if !snapshot.Redis.Ping {
+					snapshot.Governance.State = "degraded"
+				}
+				snapshot.Governance.ReadTrusted = status.ReadTrusted && snapshot.Redis.Ping
 			}
 			return snapshot
 		}),

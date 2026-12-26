@@ -21,6 +21,20 @@ sbom.spdx.json
 
 Verify the archive checksum and the internal `SHA256SUMS` before installation. Copy `application.example.yaml` to `application.yaml`, inject secrets outside the archive, and run migrations before switching traffic.
 
+GitHub marks tags such as `v1.2.3-rc.1` as pre-releases. Stable tags such
+as `v1.2.3` are eligible for Latest. Download the archive and its matching
+`.sha256` file into the same directory, then run
+`shasum -a 256 -c <archive>.sha256`. For all four archives, use the
+release-level `shasum -a 256 -c SHA256SUMS` before extraction.
+
+## Cache health
+
+Read `data.cache.governance.state` on `/api/healthz`. A disabled layer reports
+`disabled`. A cold layer reports `unchecked` until the first governed read
+(such as `GET /api/dict-client/gender`). A successful check reports `healthy`.
+Failed dependency checks or unsafe data report `degraded`. The existing
+`readTrusted` flag stays false until the checks succeed.
+
 ## Service
 
 Set the package root explicitly in a process manager:

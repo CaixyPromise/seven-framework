@@ -20,6 +20,8 @@ jobs:
         with:
           go-version-file: .github/go-version
           cache-dependency-path: seven-framework-server/go.sum
+      - name: Check release tags and checksums
+        run: scripts/release/prepare-test.sh
       - name: Check formatting
         run: make -C seven-framework-server fmt-check
       - name: Vet

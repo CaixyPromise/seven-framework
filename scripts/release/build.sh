@@ -90,5 +90,5 @@ shasum -a 256 -c SHA256SUMS
 cd "$release_root"
 rm -f "$archive"
 tar -czf "$archive" "$package_name"
-shasum -a 256 "$archive" > "$archive.sha256"
+shasum -a 256 "$package_name.tar.gz" > "$archive.sha256"
 echo "$archive"
