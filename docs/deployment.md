@@ -27,6 +27,31 @@ as `v1.2.3` are eligible for Latest. Download the archive and its matching
 `shasum -a 256 -c <archive>.sha256`. For all four archives, use the
 release-level `shasum -a 256 -c SHA256SUMS` before extraction.
 
+## Console setup and deployment verification
+
+Set `sso.frontendLoginUrl` to the browser login URL before creating the first
+owner. For example, `https://console.example.org/login` registers exactly
+`https://console.example.org/oidc/callback/authorization-console` in the owner
+transaction. Local development supports an explicit loopback port. The runtime
+fallback and request headers do not add callbacks. Existing installations retain
+their registrations. When moving a console, register the new exact callback in
+the SSO client settings and update the configuration before switching traffic.
+
+After setup and on every upgrade, run this command with the service's working
+directory, environment and configuration. Use the same database as the API.
+
+```bash
+/opt/seven-framework/bin/seven-framework-server verify --config-dir ./configs
+```
+
+Use `--api https://console.example.org/api` to check a reverse proxy. The command
+starts a short-lived login transaction, checks login options without submitting
+credentials, reads a public dictionary, and checks health and the cache queue.
+It allows up to 30 seconds for delivery. A disabled cache governance layer must
+match the configuration. Unfinished or dead cache tasks still fail verification.
+Treat a nonzero exit as a failed deployment. Inspect the callback registration
+and task errors before retrying. Verification never clears or replays tasks.
+
 ## Cache health
 
 Read `data.cache.governance.state` on `/api/healthz`. A disabled layer reports

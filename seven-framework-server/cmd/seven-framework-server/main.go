@@ -40,6 +40,8 @@ func run(args []string, stdout io.Writer, stderr io.Writer, executable executabl
 		return runServe(commandArgs, stderr, executable, lookupEnv)
 	case "migrate":
 		return runMigrate(commandArgs, stdout, stderr, executable, lookupEnv)
+	case "verify":
+		return runVerify(commandArgs, stdout, stderr)
 	case "version":
 		fmt.Fprintln(stdout, buildinfo.String())
 		return 0
@@ -172,10 +174,11 @@ func absoluteDirectory(path string, purpose string) (string, error) {
 }
 
 func printUsage(output io.Writer) {
-	fmt.Fprintln(output, "seven-framework-server [serve|migrate|version] [flags]")
+	fmt.Fprintln(output, "seven-framework-server [serve|migrate|verify|version] [flags]")
 	fmt.Fprintln(output, "")
 	fmt.Fprintln(output, "Commands:")
 	fmt.Fprintln(output, "  serve      start the API service (default)")
 	fmt.Fprintln(output, "  migrate    manage MySQL or PostgreSQL migrations")
+	fmt.Fprintln(output, "  verify     check console login and cache delivery after setup")
 	fmt.Fprintln(output, "  version    print version, commit, and build date")
 }

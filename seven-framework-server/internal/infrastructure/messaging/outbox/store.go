@@ -771,3 +771,11 @@ func isDuplicate(err error) bool {
 	text := strings.ToLower(err.Error())
 	return strings.Contains(text, "duplicate") || strings.Contains(text, "unique")
 }
+
+// HasUnfinished reports outstanding work including dead letters and expired leases.
+func (s *Store) HasUnfinished(ctx context.Context, owner, scope string) (bool, error) {
+	const query = `SELECT EXISTS(SELECT 1 FROM sys_outbox_event WHERE eventOwner=? AND scopeId=? AND status <> 'DONE')`
+	var found bool
+	err := s.db.GetContext(ctx, &found, s.db.Rebind(s.sql(query)), owner, scope)
+	return found, err
+}

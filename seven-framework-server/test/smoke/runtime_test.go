@@ -68,6 +68,16 @@ func TestSmoke(t *testing.T) {
 				"--redis-addr", cache.Addr(), "--server-port", port)
 			init.Env = append(init.Env, "SEVEN_FRAMEWORK_LOCAL_DIR="+dir)
 			run(t, init)
+			// Exercise both the generated dev origin and a deployment-specific port.
+			origin := "http://127.0.0.1:5177"
+			if driver == "postgres" {
+				path := filepath.Join(dir, "configs", "application.yaml")
+				contents, err := os.ReadFile(path)
+				check(t, err)
+				contents = bytes.ReplaceAll(contents, []byte(origin), []byte("http://"+addr))
+				check(t, os.WriteFile(path, contents, 0600))
+				origin = "http://" + addr
+			}
 			// An extracted server must discover its own home and migrations.
 			args := []string{"serve", "--config-dir", dir + "/configs"}
 			if release == "" {
@@ -79,7 +89,8 @@ func TestSmoke(t *testing.T) {
 				t.Log(string(run(t, isolated(dir, bin+"/doctor", dir+"/configs"))))
 			}
 			start(t, isolated(dir, server, args...), "tcp", addr)
-			verifyAccounts(t, "http://"+addr+"/api")
+			verifyAccounts(t, "http://"+addr+"/api", origin)
+			t.Log(string(run(t, isolated(dir, server, "verify", "--config-dir", dir+"/configs"))))
 		})
 	}
 }
