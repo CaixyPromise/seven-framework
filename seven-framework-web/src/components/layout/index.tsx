@@ -66,6 +66,7 @@ const GlobalLayoutShell = ({
   const resolvedShortTitle = shortTitle?.value || resolvedTitle;
   const primaryColor = useBrandColor();
   const hidePageHeaderTitle =
+    pathname === '/' || pathname === '/system/observability' ||
     pathname === '/system/docker' || pathname.startsWith('/system/docker/');
   const logoutMutation = useLogoutMutation();
   const avatarSeed = user?.username || user?.nickname || 'seven';

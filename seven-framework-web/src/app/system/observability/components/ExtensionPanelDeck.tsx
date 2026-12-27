@@ -41,7 +41,7 @@ export function ExtensionPanelDeck({ items }: ExtensionPanelDeckProps) {
     <div
       style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))',
         gap: 16,
       }}
     >
@@ -65,14 +65,14 @@ export function ExtensionPanelDeck({ items }: ExtensionPanelDeckProps) {
             <div style={{ display: 'grid', gap: 6 }}>
               <div style={{ width: 42, height: 4, borderRadius: 999, background: tone.accent }} />
               <Text style={{ color: '#0f172a', fontSize: 15, fontWeight: 600 }}>{item.title}</Text>
-              <Text style={{ color: '#64748b', fontSize: 12 }}>{item.description}</Text>
+              {item.panelKey !== 'ssoSignals' && item.description && <Text type="secondary">{item.description}</Text>}
             </div>
             <div style={{ display: 'grid', gap: 12 }}>
               {item.metrics.map((metric) => (
                 <div key={metric.key} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
                   <div style={{ display: 'grid', gap: 4 }}>
-                    <Text style={{ color: '#334155', fontSize: 12 }}>{metric.label}</Text>
-                    <Text style={{ color: '#64748b', fontSize: 11 }}>{metric.trendLabel}</Text>
+                    <Text style={{ color: '#334155', fontSize: 12 }}>{metric.key === 'sessionActive' ? '活跃会话' : metric.label}</Text>
+                    <Text style={{ color: '#64748b', fontSize: 11 }}>{metric.key === 'sessionActive' ? '当前在线' : metric.trendLabel}</Text>
                   </div>
                   <Text
                     style={{

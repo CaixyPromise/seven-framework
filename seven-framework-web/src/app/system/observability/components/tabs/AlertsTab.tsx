@@ -14,6 +14,9 @@ interface AlertsTabProps {
 
 export function AlertsTab({ platform, isDesktop, isWide }: AlertsTabProps) {
   const alerts = platform.alerts || [];
+  if (!alerts.length) {
+    return <SectionShell title="告警记录" icon={<SafetyCertificateOutlined />}><AlertFeed items={alerts} /></SectionShell>;
+  }
   const critical = alerts.filter((item) => item.severity === 'critical').length;
   const watch = alerts.filter((item) => item.severity !== 'critical').length;
   const topReasonMap = new Map<string, number>();
@@ -47,8 +50,7 @@ export function AlertsTab({ platform, isDesktop, isWide }: AlertsTabProps) {
       </div>
 
       <SectionShell
-        title="异常与告警流"
-        description="把异常事件按严重程度和时间排开，先处理高优先级，再看是否持续重复。"
+        title="告警记录"
         icon={<SafetyCertificateOutlined />}
       >
         <div style={{ display: 'grid', gap: 12 }}>

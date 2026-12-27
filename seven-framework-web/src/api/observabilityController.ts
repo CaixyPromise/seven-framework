@@ -162,7 +162,7 @@ export interface ObservabilityMiddlewarePanel {
   status: string;
   statusLabel: string;
   metrics: ObservabilityMetric[];
-  detailLines: string[];
+  detailLines?: string[];
 }
 
 export interface ObservabilityPlatform {

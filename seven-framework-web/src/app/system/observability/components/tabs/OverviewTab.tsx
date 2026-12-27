@@ -1,158 +1,167 @@
-'use client';
-
-import { DashboardOutlined, DatabaseOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
-import { Tag, Typography } from 'antd';
+import { useState } from 'react';
+import { useBrandColor } from '@/hooks/useBrandColor';
+import { ObservabilityTrendChart } from '../ObservabilityTrendChart';
+import { ArrowRightOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import { Button, Segmented } from 'antd';
 import type { ObservabilityOverview, ObservabilityPlatform } from '@/api/observabilityController';
-import { DependencyMatrixPanel } from '@/app/system/observability/components/DependencyMatrixPanel';
-import { InsightCard, SectionShell, StatusCapsule } from '@/app/system/observability/components/ObservabilitySurface';
-import { SignalTimelineChart } from '@/app/system/observability/components/SignalTimelineChart';
-import { formatDateTime } from '@/app/system/observability/components/observabilityFormat';
-
-const { Paragraph, Text, Title } = Typography;
+import { SignalTimelineChart } from '../SignalTimelineChart';
+import { formatDateTime } from '../observabilityFormat';
 
 interface OverviewTabProps {
   overview: ObservabilityOverview;
   platform: ObservabilityPlatform;
-  isDesktop: boolean;
-  isWide: boolean;
-  healthTone: {
-    dot: string;
-    glow: string;
-    label: string;
-  };
-  alertSummary: {
-    total: number;
-    critical: number;
-    watch: number;
-  };
-  dependencySummary: {
-    healthy: number;
-    degraded: number;
-    total: number;
-  };
+  open: (view: string) => void;
 }
 
-export function OverviewTab({
-  overview,
-  platform,
-  isDesktop,
-  isWide,
-  healthTone,
-  alertSummary,
-  dependencySummary,
-}: OverviewTabProps) {
+const labels: Record<string, string> = {
+  loginSuccess: '密码登录成功',
+  failureRate: '密码登录失败率',
+  requestTotal: '累计请求',
+  enabledClients: '启用应用',
+  tokenIssued: '令牌事件',
+};
+
+export function OverviewTab({ overview, platform, open }: OverviewTabProps) {
+  const [trend, setTrend] = useState('tokens');
+  const brand = useBrandColor();
+  const completed = platform.eventShares?.find(
+    (event) => event.eventKey.toLowerCase() === 'interactive_login_completed',
+  );
+  const metrics = overview.headlineMetrics?.map((metric) =>
+    metric.key === 'loginSuccess' && completed
+      ? { key: 'sso', label: '统一登录完成', value: String(completed.count), unit: '' }
+      : metric,
+  );
+  const dependencies = platform.dependencyMatrix ?? [];
+  const alerts = platform.alerts ?? [];
+  const health = platform.healthSummary;
+  const isUp = (status?: string) => status?.toLowerCase() === 'up';
+  const healthy = dependencies.filter((d) => isUp(d.status)).length;
   return (
-    <div style={{ display: 'grid', gap: 18, paddingTop: 8 }}>
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: isDesktop ? '1.2fr 1fr' : '1fr',
-          gap: 18,
-          alignItems: 'start',
-        }}
-      >
-        <SectionShell
-          title="平台运行轮廓"
-          description="先看当前平台在这个时间窗口里的运行态，再决定往哪个方向深挖。"
-          icon={<DashboardOutlined />}
-        >
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: isWide ? 'repeat(2, minmax(0, 1fr))' : '1fr',
-              gap: 14,
-            }}
-          >
-            <div
-              style={{
-                display: 'grid',
-                gap: 12,
-                padding: '18px 18px 16px',
-                borderRadius: 24,
-                border: '1px solid rgba(191, 219, 254, 0.76)',
-                background: 'linear-gradient(180deg, rgba(255,255,255,0.96) 0%, rgba(248,250,252,0.98) 100%)',
-              }}
-            >
-              <StatusCapsule label={healthTone.label} tone={healthTone} />
-              <Title level={4} style={{ margin: 0, color: '#0f172a' }}>
-                {platform.platformName}
-              </Title>
-              <Paragraph style={{ marginBottom: 0, color: '#475569' }}>
-                {platform.description || '当前平台已经接入统一可观测中心，健康、依赖、事件和异常会在这里汇总展示。'}
-              </Paragraph>
-              <Text style={{ color: '#64748b', fontSize: 12 }}>
-                健康探针 {platform.healthSummary?.overallStatusLabel || '未知'}
-              </Text>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                <Tag color="blue">Liveness {platform.healthSummary?.livenessStatus || 'unknown'}</Tag>
-                <Tag color="cyan">Readiness {platform.healthSummary?.readinessStatus || 'unknown'}</Tag>
-                <Tag color="default">更新于 {formatDateTime(overview.generatedAt)}</Tag>
+    <div className="work-stack">
+      {!!metrics?.length && (
+        <section className="work-panel work-stats" aria-label="核心指标">
+          {metrics.map((metric) => (
+            <div key={metric.key} className="work-stat">
+              <span>{labels[metric.key] || metric.label}</span>
+              <strong>
+                {metric.value ?? '—'}
+                {metric.unit}
+              </strong>
+            </div>
+          ))}
+        </section>
+      )}
+      <div className="work-columns">
+        <section className="work-panel">
+          <header>
+            <h2>访问趋势</h2>
+            <Segmented
+              aria-label="趋势指标"
+              options={[
+                { label: '令牌', value: 'tokens' },
+                { label: '请求', value: 'requests' },
+                { label: '登录', value: 'login' },
+              ]}
+              value={trend}
+              onChange={setTrend}
+            />
+          </header>
+          {trend === 'tokens' ? (
+            <ObservabilityTrendChart
+              points={platform.timeline ?? []}
+              series={[{ key: 'tokenIssuedCount', label: '令牌事件', color: brand, fill: brand + '20' }]}
+              height={260}
+            />
+          ) : trend === 'requests' ? (
+            <ObservabilityTrendChart
+              points={platform.trafficTrends ?? []}
+              series={[{ key: 'requestCount', label: '请求次数', color: brand, fill: brand + '20' }]}
+              height={260}
+            />
+          ) : (
+            <SignalTimelineChart points={platform.timeline ?? []} />
+          )}
+        </section>
+        <aside className="work-stack">
+          <section className="work-panel">
+            <header>
+              <h2>依赖服务</h2>
+              <Button type="link" size="small" onClick={() => open('middleware')}>
+                查看详情 <ArrowRightOutlined />
+              </Button>
+            </header>
+            {dependencies.length ? (
+              <>
+                <div className="obs-count">
+                  <strong>{healthy}</strong> / {dependencies.length} 正常
+                </div>
+                {dependencies.map((item) => {
+                  const up = isUp(item.status);
+                  const unknown = !item.status || item.status.toLowerCase() === 'unknown';
+                  return (
+                    <div className="work-pair" key={item.dependencyKey}>
+                      <strong>
+                        {item.dependencyName === 'Storage' ? '文件存储' : item.dependencyName}
+                      </strong>
+                      <span className={unknown ? 'work-neutral' : up ? 'work-ok' : 'work-bad'}>
+                        {unknown ? '未知' : up ? '正常' : item.statusLabel || '异常'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </>
+            ) : (
+              '暂无服务状态'
+            )}
+          </section>
+          <section className="work-panel">
+            <header>
+              <h2>近期告警</h2>
+              <Button type="link" size="small" onClick={() => open('alerts')}>
+                全部告警 <ArrowRightOutlined />
+              </Button>
+            </header>
+            {alerts.length ? (
+              alerts.slice(0, 3).map((item) => (
+                <div key={String(item.id ?? item.createdAt) + item.title} className="work-pair">
+                  <strong className="work-bad">{item.title}</strong>
+                  <time>{formatDateTime(item.createdAt)}</time>
+                </div>
+              ))
+            ) : (
+              <div className="obs-clear">
+                <CheckCircleOutlined /> 所选时段内暂无告警
               </div>
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: 12,
-              }}
-            >
-              <InsightCard
-                label="运行时长"
-                value={platform.healthSummary?.uptimeLabel || '未知'}
-                detail="当前实例持续在线时长"
-                accent="#0284c7"
-              />
-              <InsightCard
-                label="版本"
-                value={platform.healthSummary?.version || 'unknown'}
-                detail={`commit ${platform.healthSummary?.gitCommit || 'unknown'}`}
-                accent="#111827"
-              />
-              <InsightCard
-                label="告警总数"
-                value={String(alertSummary.total)}
-                detail={`高优先级 ${alertSummary.critical}，关注 ${alertSummary.watch}`}
-                accent="#d97706"
-              />
-              <InsightCard
-                label="依赖状态"
-                value={`${dependencySummary.healthy}/${dependencySummary.total}`}
-                detail={`异常或降级 ${dependencySummary.degraded}`}
-                accent="#0f766e"
-              />
-              <InsightCard
-                label="Docker 操作"
-                value={String(overview.extra?.docker?.operationTotal ?? 0)}
-                detail={`失败 ${overview.extra?.docker?.operationFailed ?? 0}，策略告警 ${overview.extra?.docker?.policyViolationTotal ?? 0}`}
-                accent="#0891b2"
-              />
-              <InsightCard
-                label="Docker Daemon"
-                value={overview.extra?.docker?.daemonHealthy ? 'UP' : 'UNKNOWN'}
-                detail={`镜像 ${overview.extra?.docker?.imageCount ?? 0}，容器 ${Object.values(overview.extra?.docker?.containerCountByState ?? {}).reduce((sum, item) => sum + item, 0)}`}
-                accent="#2563eb"
-              />
-            </div>
-          </div>
-        </SectionShell>
-
-        <SectionShell
-          title="当前依赖状态"
-          description="这一屏先看依赖是否稳定，异常就不用先钻趋势图。"
-          icon={<DatabaseOutlined />}
-        >
-          <DependencyMatrixPanel items={platform.dependencyMatrix || []} />
-        </SectionShell>
+            )}
+          </section>
+        </aside>
       </div>
-
-      <SectionShell
-        title="平台事件时间线"
-        description="用一条时间线把关键事件和风险波动压在一起，先看变化，再决定细查哪里。"
-        icon={<SafetyCertificateOutlined />}
-      >
-        <SignalTimelineChart points={platform.timeline || []} />
-      </SectionShell>
+      {health && (
+        <details className="work-panel">
+          <summary>运行信息 · 已运行 {health.uptimeLabel || '—'}</summary>
+          <div className="work-pair">
+            <span>服务存活</span>
+            {health.livenessStatus || '—'}
+          </div>
+          <div className="work-pair">
+            <span>服务就绪</span>
+            {health.readinessStatus || '—'}
+          </div>
+          {health.version && (
+            <div className="work-pair">
+              <span>版本</span>
+              {health.version}
+            </div>
+          )}
+          {health.gitCommit && (
+            <div className="work-pair">
+              <span>提交</span>
+              {health.gitCommit}
+            </div>
+          )}
+        </details>
+      )}
     </div>
   );
 }

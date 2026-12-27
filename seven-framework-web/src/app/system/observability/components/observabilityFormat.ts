@@ -2,7 +2,7 @@
 
 export function formatDateTime(value?: string) {
   if (!value) {
-    return '刚刚';
+    return '—';
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { trendLabels } from './trendLabels';
 import { Empty, Typography } from 'antd';
 import { useReducedMotion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
@@ -41,7 +42,7 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
     );
   }
 
-  const axisLabels = points.map((point) => String(point.bucketLabel || ''));
+  const axisLabels = trendLabels(points);
   const option: EChartsOption = {
     animation: !prefersReducedMotion,
     animationDuration: 380,
@@ -50,11 +51,12 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
       left: 12,
       right: 18,
       top: 20,
-      bottom: 46,
+      bottom: 12,
       containLabel: true,
     },
     tooltip: {
       trigger: 'axis',
+      confine: true,
       backgroundColor: 'rgba(255,255,255,0.98)',
       borderColor: 'rgba(191, 219, 254, 0.95)',
       borderWidth: 1,
@@ -84,6 +86,7 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
     yAxis: {
       type: 'value',
       min: 0,
+      minInterval: series.every(s => /count$/i.test(s.key)) ? 1 : undefined,
       splitNumber: 4,
       axisLine: { show: false },
       axisTick: { show: false },
@@ -91,7 +94,7 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
         color: 'rgba(71, 85, 105, 0.78)',
         fontSize: 11,
         fontFamily: 'IBM Plex Mono, SFMono-Regular, ui-monospace, monospace',
-        formatter: (value: number) => (yValueFormatter ? yValueFormatter(value) : String(Math.round(value))),
+        formatter: (value: number) => (yValueFormatter ? yValueFormatter(value) : String(value)),
         margin: 14,
       },
       splitLine: {
@@ -104,8 +107,8 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
     series: series.map((item, index) => ({
       name: item.label,
       type: 'line',
-      smooth: 0.26,
-      showSymbol: false,
+      smooth: false,
+      showSymbol: points.length === 1,
       symbol: 'circle',
       lineStyle: {
         color: item.color,
@@ -148,17 +151,7 @@ export function ObservabilityTrendChart<T extends TrendPoint>({
         ))}
       </div>
 
-      <div
-        style={{
-          borderRadius: 28,
-          overflow: 'hidden',
-          border: '1px solid rgba(203, 213, 225, 0.82)',
-          background:
-            'linear-gradient(180deg, rgba(248, 250, 252, 0.96) 0%, rgba(241, 245, 249, 0.98) 100%)',
-        }}
-      >
-        <BaseEChart option={option} height={height} />
-      </div>
+      <BaseEChart option={option} height={height} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { trendLabels } from './trendLabels';
 import { Empty, Typography } from 'antd';
 import { useReducedMotion } from 'framer-motion';
 import type { EChartsOption } from 'echarts';
@@ -22,13 +23,13 @@ type SeriesConfig = {
 const SERIES: SeriesConfig[] = [
   {
     key: 'loginSuccessCount',
-    label: '成功事件',
+    label: '密码登录成功',
     color: '#0284c7',
     fill: 'rgba(2, 132, 199, 0.12)',
   },
   {
     key: 'loginFailureCount',
-    label: '失败事件',
+    label: '密码登录失败',
     color: '#dc2626',
   },
 ];
@@ -52,10 +53,11 @@ export function SignalTimelineChart({ points }: SignalTimelineChartProps) {
       left: 12,
       right: 18,
       top: 22,
-      bottom: 48,
+      bottom: 12,
       containLabel: true,
     },
     tooltip: {
+      confine: true,
       trigger: 'axis',
       backgroundColor: 'rgba(255,255,255,0.98)',
       borderColor: 'rgba(191, 219, 254, 0.95)',
@@ -69,7 +71,7 @@ export function SignalTimelineChart({ points }: SignalTimelineChartProps) {
     xAxis: {
       type: 'category',
       boundaryGap: false,
-      data: points.map((point) => point.bucketLabel),
+      data: trendLabels(points),
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
@@ -82,6 +84,7 @@ export function SignalTimelineChart({ points }: SignalTimelineChartProps) {
     yAxis: {
       type: 'value',
       min: 0,
+      minInterval: 1,
       splitNumber: 4,
       axisLine: { show: false },
       axisTick: { show: false },
@@ -131,7 +134,7 @@ export function SignalTimelineChart({ points }: SignalTimelineChartProps) {
           shadowBlur: 12,
           shadowColor: 'rgba(217, 119, 6, 0.24)',
         },
-        data: points.map((point, index) => [index, point.riskEventCount || 0]),
+        data: points.flatMap((point, index) => point.riskEventCount > 0 ? [[index, point.riskEventCount]] : []),
       },
     ],
   };
@@ -174,17 +177,7 @@ export function SignalTimelineChart({ points }: SignalTimelineChartProps) {
         </div>
       </div>
 
-      <div
-        style={{
-          borderRadius: 28,
-          overflow: 'hidden',
-          border: '1px solid rgba(203, 213, 225, 0.82)',
-          background:
-            'linear-gradient(180deg, rgba(248, 250, 252, 0.96) 0%, rgba(241, 245, 249, 0.98) 100%)',
-        }}
-      >
-        <BaseEChart option={option} height={300} />
-      </div>
+      <BaseEChart option={option} height={272} />
     </div>
   );
 }
