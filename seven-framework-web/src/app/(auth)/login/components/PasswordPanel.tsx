@@ -1,5 +1,7 @@
 "use client";
 
+import ImageCaptcha from '@/components/ImageCaptcha';
+
 import {
   GlobalOutlined,
   GithubOutlined,
@@ -7,8 +9,6 @@ import {
   LoadingOutlined,
   LockOutlined,
   MoreOutlined,
-  ReloadOutlined,
-  SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { Button, Checkbox, Dropdown, Form, Input, Typography } from 'antd';
@@ -18,28 +18,6 @@ import React, { useEffect } from 'react';
 import type { LoginCaptcha, PlatformLoginMethod } from '@/lib/http/types';
 
 const { Text } = Typography;
-
-function normalizeCaptchaImage(source?: string | null) {
-  if (!source) {
-    return '';
-  }
-  const normalizedSource = source.trim();
-  if (
-    normalizedSource.startsWith('data:')
-    || normalizedSource.startsWith('http://')
-    || normalizedSource.startsWith('https://')
-    || normalizedSource.startsWith('/')
-  ) {
-    return normalizedSource;
-  }
-  if (normalizedSource.startsWith('<svg')) {
-    return `data:image/svg+xml;utf8,${encodeURIComponent(normalizedSource)}`;
-  }
-  if (normalizedSource.startsWith('PHN2Zy') || normalizedSource.startsWith('PD94bWwg')) {
-    return `data:image/svg+xml;base64,${normalizedSource}`;
-  }
-  return `data:image/png;base64,${normalizedSource}`;
-}
 
 interface PasswordPanelProps {
   initialAccount?: string;
@@ -64,7 +42,7 @@ interface PasswordPanelProps {
   }) => void | Promise<void>;
   onPasskeyLogin: (userAccount: string) => void | Promise<void>;
   onExternalLogin: (method: PlatformLoginMethod) => void | Promise<void>;
-  onRefreshCaptcha: () => void | Promise<void>;
+  onRefreshCaptcha: () => void | Promise<boolean | undefined>;
   onRegisterClick: (userAccount?: string) => void;
 }
 
@@ -177,9 +155,6 @@ export default function PasswordPanel(props: PasswordPanelProps) {
     }
   }, [captchaRequired, form]);
 
-  useEffect(() => {
-    form.setFieldValue('captchaCode', undefined);
-  }, [captcha?.challengeIdentifier, captcha?.stepIdentifier, captcha?.imageBase64, form]);
 
   return (
     <Form
@@ -242,47 +217,8 @@ export default function PasswordPanel(props: PasswordPanelProps) {
       ) : null}
 
       {passwordLoginEnabled && captchaRequired ? (
-        <div className="login-captcha-row">
-          <Form.Item
-            name="captchaCode"
-            className="login-no-margin login-captcha-field"
-            rules={[{ required: true, message: '请输入图形验证码' }]}
-          >
-            <Input
-              size="large"
-              className="login-affix-input"
-              prefix={<SafetyCertificateOutlined />}
-              aria-label="图形验证码"
-              placeholder="请输入验证码"
-              autoComplete="off"
-            />
-          </Form.Item>
-          <Button
-            type="default"
-            className={`login-captcha-button ${refreshingCaptcha ? 'login-captcha-button-refreshing' : ''}`}
-            disabled={refreshingCaptcha}
-            onClick={() => {
-              form.setFieldValue('captchaCode', undefined);
-              void onRefreshCaptcha();
-            }}
-            title="点击刷新验证码"
-            aria-busy={refreshingCaptcha}
-          >
-            {captcha?.imageBase64 ? (
-              <img
-                key={`${captcha.challengeIdentifier || ''}:${captcha.stepIdentifier || ''}`}
-                src={normalizeCaptchaImage(captcha.imageBase64)}
-                alt="验证码"
-                className="login-captcha-image"
-              />
-            ) : (
-              <span className="login-captcha-fallback">刷新验证码</span>
-            )}
-            <span className="login-captcha-overlay">
-              <ReloadOutlined spin={refreshingCaptcha} />
-            </span>
-          </Button>
-        </div>
+        <ImageCaptcha codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
+              numeric={captcha?.numeric} busy={refreshingCaptcha || checkingPasswordState || submittingPassword} onRefresh={onRefreshCaptcha} />
       ) : null}
 
       {passwordLoginEnabled ? (

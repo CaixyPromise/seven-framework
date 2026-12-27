@@ -1,11 +1,11 @@
 "use client";
 
+import ImageCaptcha from '@/components/ImageCaptcha';
+
 import {
   UserAddOutlined,
   IdcardOutlined,
   MailOutlined,
-  ReloadOutlined,
-  SafetyCertificateOutlined,
   UserOutlined,
   LockOutlined,
 } from '@ant-design/icons';
@@ -14,28 +14,6 @@ import { useEffect, useState } from 'react';
 import StepHeader from './StepHeader';
 
 import type { LoginCaptcha, LoginRegisterEmailCodeResult } from '@/lib/http/types';
-
-function normalizeCaptchaImage(source?: string | null) {
-  if (!source) {
-    return '';
-  }
-  const normalizedSource = source.trim();
-  if (
-    normalizedSource.startsWith('data:')
-    || normalizedSource.startsWith('http://')
-    || normalizedSource.startsWith('https://')
-    || normalizedSource.startsWith('/')
-  ) {
-    return normalizedSource;
-  }
-  if (normalizedSource.startsWith('<svg')) {
-    return `data:image/svg+xml;utf8,${encodeURIComponent(normalizedSource)}`;
-  }
-  if (normalizedSource.startsWith('PHN2Zy') || normalizedSource.startsWith('PD94bWwg')) {
-    return `data:image/svg+xml;base64,${normalizedSource}`;
-  }
-  return `data:image/png;base64,${normalizedSource}`;
-}
 
 interface RegisterPanelProps {
   initialAccount?: string;
@@ -81,14 +59,6 @@ export default function RegisterPanel(props: RegisterPanelProps) {
   const email = Form.useWatch('userEmail', form);
   const coolingDown = emailCountdown > 0 && lastRecipient === email?.trim().toLowerCase();
   const [emailCodeSent, setEmailCodeSent] = useState(false);
-
-  useEffect(() => {
-    form.setFieldsValue({ userAccount: initialAccount });
-  }, [form, initialAccount]);
-
-  useEffect(() => {
-    form.setFieldValue('captchaCode', undefined);
-  }, [captcha?.challengeIdentifier, captcha?.stepIdentifier, form]);
 
   useEffect(() => {
     if (!captcha?.challengeIdentifier) {
@@ -138,6 +108,7 @@ export default function RegisterPanel(props: RegisterPanelProps) {
       </StepHeader>
       <Form
         form={form}
+        initialValues={{ userAccount: initialAccount }}
         layout="vertical"
         requiredMark={false}
         disabled={busy}
@@ -194,44 +165,8 @@ export default function RegisterPanel(props: RegisterPanelProps) {
               <Input size="large" prefix={<MailOutlined />} placeholder="用于接收验证码"
                 inputMode="email" autoComplete="email" />
             </Form.Item>
-            <div className="login-captcha-row login-register-inline-row">
-              <Form.Item
-                name="captchaCode"
-                label="图形验证码"
-                className="login-no-margin login-captcha-field"
-                rules={[{ required: true, whitespace: true, message: '请输入图形验证码' }]}
-              >
-                <Input
-                  size="large"
-                  className="login-affix-input"
-                  prefix={<SafetyCertificateOutlined />}
-                  placeholder="输入图片中的字符"
-                  autoComplete="off"
-                />
-              </Form.Item>
-              <Button
-                type="default"
-                className="login-captcha-button"
-                loading={loadingState}
-                onClick={refreshCaptcha}
-                aria-label="刷新图形验证码"
-                title="点击刷新验证码"
-              >
-                {captcha?.imageBase64 ? (
-                  <img
-                    key={`${captcha.challengeIdentifier || ''}:${captcha.stepIdentifier || ''}`}
-                    src={normalizeCaptchaImage(captcha.imageBase64)}
-                    alt="验证码"
-                    className="login-captcha-image"
-                  />
-                ) : (
-                  <span className="login-captcha-fallback">刷新</span>
-                )}
-                <span className="login-captcha-overlay">
-                  <ReloadOutlined />
-                </span>
-              </Button>
-            </div>
+            <ImageCaptcha codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
+              numeric={captcha?.numeric} label="图形验证码" busy={loadingState || busy} onRefresh={refreshCaptcha} />
           </div>
         ) : (
           <div key="verify">

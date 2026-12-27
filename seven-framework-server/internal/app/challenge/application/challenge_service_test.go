@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -150,12 +151,10 @@ func TestChallengeServiceStartIsIdempotentAndRespondIssuesProofToken(t *testing.
 			"captchaCode": code,
 		},
 	})
-	if err != nil {
-		t.Fatalf("respond challenge after passed: %v", err)
+	if err == nil || replayed != nil {
+		t.Fatal("image replay returned a second proof")
 	}
-	if replayed.ProofToken != responded.ProofToken {
-		t.Fatalf("expected passed-session response to reuse cached proof token, got %s vs %s", replayed.ProofToken, responded.ProofToken)
-	}
+
 }
 
 func TestChallengeServiceFailedStateAfterCaptchaAttemptsExhausted(t *testing.T) {
@@ -1442,6 +1441,7 @@ func issueProofTokenForTest(t *testing.T, service *ChallengeService, challengeId
 }
 
 type testSessionRepository struct {
+	lockMu        sync.Mutex
 	sessions      map[string]*challengedomain.ChallengeSession
 	idempotency   map[string]string
 	submitLocks   map[string]string
@@ -1504,6 +1504,8 @@ func (r *testSessionRepository) GetSessionByIdempotencyKey(_ context.Context, id
 }
 
 func (r *testSessionRepository) AcquireSubmitLock(_ context.Context, challengeIdentifier string, _ time.Duration) (string, bool, error) {
+	r.lockMu.Lock()
+	defer r.lockMu.Unlock()
 	if _, exists := r.submitLocks[challengeIdentifier]; exists {
 		return "", false, nil
 	}
@@ -1513,6 +1515,8 @@ func (r *testSessionRepository) AcquireSubmitLock(_ context.Context, challengeId
 }
 
 func (r *testSessionRepository) ReleaseSubmitLock(_ context.Context, challengeIdentifier, token string) error {
+	r.lockMu.Lock()
+	defer r.lockMu.Unlock()
 	if r.submitLocks[challengeIdentifier] == token {
 		delete(r.submitLocks, challengeIdentifier)
 	}
@@ -1964,5 +1968,38 @@ func TestEnrollmentAndOptionalEmail(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCaptchaConcurrentSubmissionIssuesOneProof(t *testing.T) {
+	service, repo := newTestChallengeService(t, config.ChallengeConfig{SessionTTLSeconds: 300, ProofTokenTTLMinSeconds: 60, ProofTokenTTLMaxSeconds: 300})
+	start, err := service.StartChallenge(t.Context(), challengefacade.StartChallengeRequest{
+		IssuingServiceName: "system-admin", AudienceServiceNames: []string{"system-admin"}, BusinessAction: "LOGIN", SubjectIdentifier: "login:alice", FlowNonce: "flow", IdempotencyKey: "captcha-race",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := start.ChallengeIdentifier
+	step := start.Steps[0].StepIdentifier
+	code := repo.mustSession(t, id).SessionContext["captcha.code."+step]
+	req := challengefacade.RespondChallengeRequest{StepIdentifier: step, Payload: map[string]any{"captchaCode": code}}
+	ready := make(chan struct{})
+	results := make(chan bool, 16)
+	for range cap(results) {
+		go func() {
+			<-ready
+			res, err := service.Respond(t.Context(), id, req)
+			results <- err == nil && res != nil && res.ProofToken != ""
+		}()
+	}
+	close(ready)
+	passed := 0
+	for range cap(results) {
+		if <-results {
+			passed++
+		}
+	}
+	if passed != 1 {
+		t.Fatalf("expected one successful submission, got %d", passed)
 	}
 }

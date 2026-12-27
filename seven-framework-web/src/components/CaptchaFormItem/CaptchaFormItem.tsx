@@ -1,8 +1,7 @@
-import React, {forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState} from "react";
-import {ProFormText} from "@ant-design/pro-components";
-import {SmileOutlined} from "@ant-design/icons";
+import {forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState} from "react";
+import ImageCaptcha from '@/components/ImageCaptcha';
 import {getCaptchaUsingGet1} from "@/api/captchaController";
-import {Image, message, Spin} from "antd";
+import {message} from "antd";
 import useAsyncHandler from "@/hooks/useAsyncHandler";
 import {CaptchaFormTypeProps} from "@/components/CaptchaFormItem/typing";
 
@@ -50,52 +49,7 @@ const CaptchaFormItem: CaptchaFormTypeProps.ComponentReturnType = forwardRef<
             refreshCaptcha: fetchCaptcha
         }), [fetchCaptcha])
 
-        return <>
-            <div style={{
-                marginTop: 16,
-                display: 'flex',
-                alignItems: 'flex-start',
-                justifyContent: 'space-between',
-            }}>
-                <ProFormText
-                    name={captchaItemId}
-                    rules={[ {
-                        required: true,
-
-                        validator: async (_, value) =>
-                        {
-                            if (value === null || value === '')
-                            {
-                                return Promise.reject("验证码不能为空!")
-                            }
-                        }
-                    } ]}
-                    fieldProps={{
-                        prefix: <SmileOutlined/>,
-                        size: "large",
-                        style: { width: '210px' }
-                    }}
-                    placeholder={"请输入验证码"}
-                    style={{
-                        flex: 1,
-                    }}
-                />
-                <Spin spinning={loading}>
-                    <Image
-                        src={`data:image/png;base64,${captcha}`}
-                        preview={false}
-                        onClick={fetchCaptcha}
-                        style={{
-                            width: '110px',
-                            height: '50px',
-                            cursor: 'pointer',
-                            borderRadius: "6px",
-                            border: "1px solid transparent",
-                        }}
-                    />
-                </Spin>
-            </div>
-        </>
+        return <ImageCaptcha name={captchaItemId} codeImage={captcha} busy={loading} onRefresh={fetchCaptcha} />
     })
 
 export default CaptchaFormItem;

@@ -20,7 +20,7 @@ func TestImageCaptchaPrepareGeneratesRefreshableImageAndSessionCode(t *testing.T
 	}
 	code, _ := session.SessionContext[captchaContextKey(step)].(string)
 	if len(code) != 4 {
-		t.Fatalf("expected generated 4 digit session code, got %q", code)
+		t.Fatalf("expected generated 4 character session code")
 	}
 	if step.UserInterfaceHints["imageType"] != "base64" {
 		t.Fatalf("expected base64 image type hint, got %#v", step.UserInterfaceHints["imageType"])
@@ -92,7 +92,7 @@ func TestImageCaptchaRefreshOverwritesSessionCodeAndKeepsPlainCodeOutOfHints(t *
 	}
 	newCode, _ := session.SessionContext[captchaContextKey(step)].(string)
 	if len(newCode) != 4 || newCode == oldCode {
-		t.Fatalf("expected refresh to overwrite session captcha code, got %q", newCode)
+		t.Fatalf("expected refresh to overwrite session captcha code")
 	}
 	if _, ok := step.UserInterfaceHints["captchaCode"]; ok {
 		t.Fatalf("captcha refresh must not expose captchaCode hint: %#v", step.UserInterfaceHints)
@@ -107,11 +107,39 @@ func TestImageCaptchaRefreshOverwritesSessionCodeAndKeepsPlainCodeOutOfHints(t *
 	if ok {
 		t.Fatal("expected stale captcha code from before refresh to fail")
 	}
-	ok, err = provider.Verify(context.Background(), session, step, map[string]any{"captchaCode": newCode})
-	if err != nil {
-		t.Fatalf("verify refreshed captcha code: %v", err)
+	ok, err = provider.Verify(t.Context(), session, step, map[string]any{"captchaCode": newCode})
+	if err != nil || ok {
+		t.Fatal("incorrect submission must consume the image")
 	}
-	if !ok {
-		t.Fatal("expected refreshed captcha code to verify")
+}
+
+func TestCaptchaExpiryAndBinding(t *testing.T) {
+	p := NewImageCaptchaChallengeStepProvider(challengeinfra.NewCaptchaService(randominfra.New(config.RandomConfig{})))
+	for _, which := range []string{"expiry", "action", "subject", "flow", "session", "mobile"} {
+		session := &domain.ChallengeSession{SessionContext: map[string]any{"riskContext": map[string]any{"userAgent": "iPhone Mobile"}}}
+		step := &domain.ChallengeStep{StepIdentifier: "image"}
+		if err := p.Prepare(t.Context(), session, step); err != nil {
+			t.Fatal(err)
+		}
+		code := valueString(session.SessionContext[captchaContextKey(step)])
+		if len(code) != 5 || step.UserInterfaceHints["captchaNumeric"] != true {
+			t.Fatal("mobile mode")
+		}
+		switch which {
+		case "expiry":
+			step.UserInterfaceHints["captchaExpiresAt"] = "2000-01-01T00:00:00Z"
+		case "action":
+			session.BusinessAction = "LOGIN"
+		case "subject":
+			session.SubjectIdentifier = "other"
+		case "flow":
+			session.FlowNonce = "other"
+		case "session":
+			session.ChallengeIdentifier = "other"
+		}
+		ok, err := p.Verify(t.Context(), session, step, map[string]any{"captchaCode": code})
+		if err != nil || ok != (which == "mobile") {
+			t.Fatal(which, err)
+		}
 	}
 }

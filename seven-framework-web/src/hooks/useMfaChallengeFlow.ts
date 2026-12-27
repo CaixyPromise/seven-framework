@@ -196,6 +196,20 @@ export function useMfaChallengeFlow(options?: UseMfaChallengeFlowOptions) {
         throw new Error(readErrorMessage(error, '操作失败，请重试'));
       }
       const exhausted = failure.remainingAttemptCount === 0;
+      if (!exhausted && operation === 'submit' && currentStep?.challengeType === 'IMAGE_CAPTCHA') {
+        // A wrong answer consumes the image even when more attempts remain.
+        setChallenge((previous) => previous && ({
+          ...previous,
+          steps: previous.steps.map((step) => step.stepIdentifier === stepIdentifier
+            ? { ...step, userInterfaceHints: { ...step.userInterfaceHints, codeImage: '' } } : step),
+        }));
+        const updated = await refreshChallenge(identifier, { stepIdentifier });
+        if (id !== generation.current) return;
+        if (updated.data?.challengeIdentifier !== identifier) throw new Error('请重新获取验证码');
+        setChallenge(snapshot(updated.data));
+        setLastResponse(failure);
+        return;
+      }
       const retryAt = deadline(Date.now(), failure.cooldownSeconds);
       setChallenge((previous) => previous && ({
         ...previous,

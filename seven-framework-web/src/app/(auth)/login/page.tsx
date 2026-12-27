@@ -486,9 +486,11 @@ export default function LoginPage() {
     registerLoginContextIdRef.current = loginOptions.loginContextId || '';
   }, [loginOptions.loginContextId, loginTransactionId]);
 
-  const refreshRegisterContext = useCallback(async (userAccount: string) => {
+  const registerRequest = useRef(0);
+  const refreshRegisterContext = useCallback(async (userAccount: string, request = ++registerRequest.current) => {
     const normalizedAccount = userAccount.trim();
     if (!normalizedAccount) {
+      setLoadingRegisterState(false);
       setRegisterCaptcha(null);
       return null;
     }
@@ -503,6 +505,7 @@ export default function LoginPage() {
       clientId: loginClientId || hostedClientId,
       loginTransactionId: refreshedLoginTransactionId,
     });
+    if (request !== registerRequest.current) return null;
     setLoginOptions(refreshedLoginOptions);
     registerLoginTransactionIdRef.current = refreshedLoginTransactionId;
     registerLoginContextIdRef.current = refreshedLoginOptions.loginContextId || '';
@@ -518,6 +521,7 @@ export default function LoginPage() {
       loginContextId: refreshedLoginOptions.loginContextId,
       userAccount: normalizedAccount,
     });
+    if (request !== registerRequest.current) return null;
     setRegisterCaptcha(stateResponse.data?.captcha ?? null);
     setRegisterSessionResetKey((current) => current + 1);
     setRegisterInfo('请重新输入图形验证码');
@@ -533,10 +537,12 @@ export default function LoginPage() {
   ]);
 
   const loadRegisterState = useCallback(async (userAccount: string) => {
+    const request = ++registerRequest.current;
     const normalizedAccount = userAccount.trim();
     const activeLoginTransactionId = registerLoginTransactionIdRef.current || loginTransactionId;
     const activeLoginContextId = registerLoginContextIdRef.current || loginOptions.loginContextId;
     if (!normalizedAccount || !activeLoginTransactionId || !activeLoginContextId) {
+      setLoadingRegisterState(false);
       setRegisterCaptcha(null);
       return null;
     }
@@ -547,15 +553,18 @@ export default function LoginPage() {
         loginContextId: activeLoginContextId,
         userAccount: normalizedAccount,
       });
+      if (request !== registerRequest.current) return null;
       setRegisterCaptcha(response.data?.captcha ?? null);
       setRegisterError('');
       setRegisterInfo('');
       return response.data ?? null;
     } catch (error) {
+      if (request !== registerRequest.current) return null;
       if (isLoginContextExpiredError(error)) {
         try {
-          await refreshRegisterContext(normalizedAccount);
+          await refreshRegisterContext(normalizedAccount, request);
         } catch (refreshError) {
+          if (request !== registerRequest.current) return null;
           setRegisterCaptcha(null);
           setRegisterError(
             (refreshError as { message?: string })?.message || '请返回登录页后重新注册',
@@ -567,7 +576,7 @@ export default function LoginPage() {
       setRegisterError((error as { message?: string })?.message || '注册配置不可用，请重新登录');
       return null;
     } finally {
-      setLoadingRegisterState(false);
+      if (request === registerRequest.current) setLoadingRegisterState(false);
     }
   }, [loginOptions.loginContextId, loginTransactionId, refreshRegisterContext]);
 
@@ -585,6 +594,8 @@ export default function LoginPage() {
   }, [loadRegisterState, loginCurrentAccount]);
 
   const closeRegisterPanel = useCallback(() => {
+    registerRequest.current++;
+    setLoadingRegisterState(false);
     setAuthPanel('password');
     setRegisterCaptcha(null);
     setRegisterError('');
@@ -848,7 +859,7 @@ export default function LoginPage() {
       ) : null}
 
       {!bootstrapping && !bootstrapError && !loginOptionsUnavailable ? (
-        <AnimatePresence mode="wait">
+        <AnimatePresence key={authPanel} mode="wait">
           {loginState.stage === 'password' && authPanel === 'password' ? (
             <motion.div key="password" {...panelMotion}>
               <PasswordPanel
@@ -886,9 +897,7 @@ export default function LoginPage() {
                     );
                   }
                 }}
-                onRefreshCaptcha={() => {
-                  void loginState.refreshCaptcha();
-                }}
+                onRefreshCaptcha={loginState.refreshCaptcha}
                 onRegisterClick={openRegisterPanel}
               />
             </motion.div>
@@ -906,8 +915,8 @@ export default function LoginPage() {
                 onAccountBlur={(account) => {
                   void loadRegisterState(account);
                 }}
-                onRefreshCaptcha={(account) => {
-                  void loadRegisterState(account);
+                onRefreshCaptcha={async (account) => {
+                  await loadRegisterState(account);
                 }}
                 onSubmit={(values) => {
                   void submitRegister(values);

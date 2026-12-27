@@ -194,6 +194,11 @@ func (s *ChallengeService) Respond(ctx context.Context, challengeIdentifier stri
 		return nil, apperrors.Operation("挑战已过期")
 	}
 	if session.ChallengeState == domain.ChallengeStatePassed {
+		for _, completed := range session.Steps {
+			if completed.ChallengeType == domain.ChallengeTypeImageCaptcha && (len(session.Steps) == 1 || completed.StepIdentifier == request.StepIdentifier) {
+				return nil, apperrors.Operation("验证码已使用，请重新获取")
+			}
+		}
 		return s.buildPassedResponse(ctx, session)
 	}
 	if session.ChallengeState != domain.ChallengeStatePending {

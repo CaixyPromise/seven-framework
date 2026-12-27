@@ -1839,3 +1839,28 @@ func int64Value(value *int64) int64 {
 	}
 	return *value
 }
+
+func TestWrongPasswordAfterPassedCaptchaStartsFreshImage(t *testing.T) {
+	interactions := newFakeInteractionStore()
+	interactions.snapshots["txn"] = &logindomain.InteractionSnapshot{LoginTransactionID: "txn", UserAccount: "admin", PrimaryChallengeIdentifier: "old", PrimaryChallengeFlowNonce: "old-flow"}
+	failures := interactions.failuresFacade
+	failures.failures["admin"] = 3
+	image := func(id string) *challengefacade.StartChallengeResponse {
+		return &challengefacade.StartChallengeResponse{ChallengeIdentifier: id, ChallengeState: "PENDING", Steps: []challengefacade.ChallengeStepVO{{
+			StepIdentifier: "image", ChallengeType: "IMAGE_CAPTCHA", UserInterfaceHints: map[string]any{"codeImage": id, "captchaNumeric": true, "captchaExpiresAt": "2030-01-01T00:00:00Z"},
+		}}}
+	}
+	starter := &fakeChallengeInternalFacade{response: image("new")}
+	client := &fakeChallengeClientFacade{getResponse: image("old"), respondResponse: &challengefacade.RespondChallengeResponse{ChallengeState: "PASSED"}}
+	service := NewService(nil, &fakeCredentialFacade{}, &fakeSubjectLookupFacade{byAccount: map[string]*userfacade.SubjectRecord{"admin": {UserID: 1001, AccountName: "admin", Enabled: true}}}, starter, client, nil, failures, interactions, logindomain.NewRiskPolicy(config.LoginConfig{CaptchaThreshold: 3, TOTPThreshold: 5, LockThreshold: 10}), 5*time.Minute)
+	result, err := service.SubmitPassword(t.Context(), loginfacade.PasswordSubmitRequest{LoginTransactionID: "txn", UserAccount: "admin", Password: "wrong", CaptchaCode: "12345", RequestContext: &loginfacade.RequestContext{LoginIP: "203.0.113.10"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if starter.startCalls != 1 || result.Captcha == nil || result.Captcha.ImageBase64 != "new" || !result.Captcha.Numeric || result.Captcha.ExpiresAt == "" {
+		t.Fatal("missing replacement captcha or image metadata")
+	}
+	if got := interactions.snapshots["txn"]; got.PrimaryChallengeFlowNonce == "old-flow" || got.PrimaryChallengeSatisfied {
+		t.Fatal("old captcha reused")
+	}
+}

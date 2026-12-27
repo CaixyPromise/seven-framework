@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   getLoginPasswordState,
@@ -217,12 +217,15 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     return onRefreshLoginSession();
   }, [clearError, currentAccount, loginContextId, loginTransactionId, onRefreshLoginSession]);
 
+  const passwordRequest = useRef(0);
   const checkPasswordState = useCallback(async (
     userAccount: string,
     options?: { refreshCaptcha?: boolean },
   ) => {
+    const request = ++passwordRequest.current;
     const normalizedAccount = userAccount.trim();
     if (!loginTransactionId || !normalizedAccount) {
+      setCheckingPasswordState(false);
       setCurrentAccount(normalizedAccount);
       setPasswordState(DEFAULT_PASSWORD_STATE);
       setStage('password');
@@ -232,12 +235,14 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     try {
       clearError();
       const activeSession = await ensureLoginTransactionForAccount(normalizedAccount);
+      if (request !== passwordRequest.current) return null;
       const response = await getLoginPasswordState({
         loginTransactionId: activeSession.loginTransactionId,
         loginContextId: activeSession.loginContextId || undefined,
         userAccount: normalizedAccount,
         refreshCaptcha: options?.refreshCaptcha,
       });
+      if (request !== passwordRequest.current) return null;
       const nextState = response.data;
       if (!nextState) {
         throw new Error('登录状态返回为空');
@@ -246,15 +251,18 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
       applyPasswordPreflightState(nextState);
       return nextState;
     } catch (error) {
+      if (request !== passwordRequest.current) return null;
       if (isExpiredLoginSessionError(error)) {
         try {
           const refreshedSession = await replaceExpiredLoginSession(normalizedAccount);
+          if (request !== passwordRequest.current) return null;
           const refreshedResponse = await getLoginPasswordState({
             loginTransactionId: refreshedSession.loginTransactionId,
             loginContextId: refreshedSession.loginContextId,
             userAccount: normalizedAccount,
             refreshCaptcha: options?.refreshCaptcha,
           });
+          if (request !== passwordRequest.current) return null;
           const refreshedState = refreshedResponse.data;
           if (!refreshedState) {
             throw new Error('登录状态返回为空');
@@ -262,6 +270,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
           applyPasswordPreflightState(refreshedState);
           return refreshedState;
         } catch (refreshError) {
+          if (request !== passwordRequest.current) return null;
           const nextMessage = readErrorMessage(refreshError, '登录已过期，请稍后重试');
           setErrorMessage(nextMessage);
           return null;
@@ -271,7 +280,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
       setErrorMessage(nextMessage);
       return null;
     } finally {
-      setCheckingPasswordState(false);
+      if (request === passwordRequest.current) setCheckingPasswordState(false);
     }
   }, [
     applyPasswordPreflightState,
@@ -287,7 +296,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     }
     setRefreshingCaptcha(true);
     try {
-      await checkPasswordState(currentAccount, { refreshCaptcha: true });
+      return !!(await checkPasswordState(currentAccount, { refreshCaptcha: true }));
     } finally {
       setRefreshingCaptcha(false);
     }

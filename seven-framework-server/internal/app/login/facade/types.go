@@ -14,6 +14,8 @@ type RequestContext struct {
 }
 
 type Captcha struct {
+	ExpiresAt           string `json:"expiresAt,omitempty"`
+	Numeric             bool   `json:"numeric"`
 	ChallengeIdentifier string `json:"challengeIdentifier"`
 	StepIdentifier      string `json:"stepIdentifier"`
 	ImageBase64         string `json:"imageBase64,omitempty"`

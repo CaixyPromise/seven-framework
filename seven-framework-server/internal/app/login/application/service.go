@@ -968,11 +968,17 @@ func (s *Service) resolvePrimaryCaptcha(ctx context.Context, snapshot *domain.In
 	if err != nil {
 		return nil, err
 	}
+	return captchaView(challenge)
+}
+
+func captchaView(challenge *challengefacade.StartChallengeResponse) (*loginfacade.Captcha, error) {
 	step := findStep(challenge, "IMAGE_CAPTCHA")
 	if step == nil {
 		return nil, apperrors.Operation("图形验证码步骤不可用")
 	}
+	numeric, _ := step.UserInterfaceHints["captchaNumeric"].(bool)
 	return &loginfacade.Captcha{
+		Numeric: numeric, ExpiresAt: stringValue(step.UserInterfaceHints["captchaExpiresAt"]),
 		ChallengeIdentifier: challenge.ChallengeIdentifier,
 		StepIdentifier:      step.StepIdentifier,
 		ImageBase64:         stringValue(step.UserInterfaceHints["codeImage"]),
@@ -984,15 +990,7 @@ func (s *Service) resolveRegisterCaptcha(ctx context.Context, snapshot *domain.I
 	if err != nil {
 		return nil, err
 	}
-	step := findStep(challenge, "IMAGE_CAPTCHA")
-	if step == nil {
-		return nil, apperrors.Operation("图形验证码步骤不可用")
-	}
-	return &loginfacade.Captcha{
-		ChallengeIdentifier: challenge.ChallengeIdentifier,
-		StepIdentifier:      step.StepIdentifier,
-		ImageBase64:         stringValue(step.UserInterfaceHints["codeImage"]),
-	}, nil
+	return captchaView(challenge)
 }
 
 func (s *Service) verifyPrimaryCaptcha(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount, captchaCode string, requestContext *loginfacade.RequestContext) (bool, *loginfacade.Captcha, error) {
@@ -1017,6 +1015,7 @@ func (s *Service) verifyPrimaryCaptcha(ctx context.Context, snapshot *domain.Int
 		if err := s.clearCaptchaFailureState(ctx, userAccount); err != nil {
 			return false, nil, err
 		}
+		snapshot.PrimaryChallengeIdentifier, snapshot.PrimaryChallengeFlowNonce = "", ""
 		snapshot.PrimaryChallengeSatisfied = true
 		return true, nil, nil
 	}
@@ -1047,6 +1046,7 @@ func (s *Service) verifyRegisterCaptcha(ctx context.Context, snapshot *domain.In
 		return false, nil, err
 	}
 	if strings.TrimSpace(response.ChallengeState) == "PASSED" {
+		snapshot.RegisterCaptchaIdentifier, snapshot.RegisterCaptchaFlowNonce = "", ""
 		snapshot.RegisterCaptchaSatisfied = true
 		return true, nil, nil
 	}
@@ -1074,7 +1074,7 @@ func (s *Service) startOrReusePrimaryChallenge(ctx context.Context, snapshot *do
 		RiskContext:                toRiskContext(requestContext),
 		ExpectedChallengeTypes:     []string{"IMAGE_CAPTCHA"},
 		ExtensionContext: map[string]any{
-			"operationBinding": "register:" + snapshot.LoginTransactionID,
+			"operationBinding": "login:" + snapshot.LoginTransactionID,
 		},
 	})
 	if err != nil {
@@ -1089,31 +1089,25 @@ func (s *Service) refreshPrimaryCaptcha(ctx context.Context, snapshot *domain.In
 	if err != nil {
 		return nil, err
 	}
-	step := findStep(challenge, "IMAGE_CAPTCHA")
-	if step == nil {
-		return nil, apperrors.Operation("图形验证码步骤不可用")
-	}
-	return &loginfacade.Captcha{
-		ChallengeIdentifier: challenge.ChallengeIdentifier,
-		StepIdentifier:      step.StepIdentifier,
-		ImageBase64:         stringValue(step.UserInterfaceHints["codeImage"]),
-	}, nil
+	return captchaView(challenge)
 }
 
 func (s *Service) refreshOrStartPrimaryChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*challengefacade.StartChallengeResponse, error) {
 	if strings.TrimSpace(snapshot.PrimaryChallengeIdentifier) != "" {
 		challenge, err := s.challengeClient.GetChallenge(ctx, snapshot.PrimaryChallengeIdentifier)
-		if err == nil {
+		if err == nil && challenge != nil && challenge.ChallengeState == "PENDING" {
 			stepIdentifier := findStepIdentifier(challenge, "IMAGE_CAPTCHA")
 			if stepIdentifier != "" {
 				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.PrimaryChallengeIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier})
-				if refreshErr == nil {
-					snapshot.PrimaryChallengeSatisfied = false
-					return refreshed, nil
+				if refreshErr != nil {
+					return nil, refreshErr
 				}
+
+				snapshot.PrimaryChallengeSatisfied = false
+				return refreshed, nil
 			}
 		}
-		snapshot.PrimaryChallengeIdentifier = ""
+		snapshot.PrimaryChallengeIdentifier, snapshot.PrimaryChallengeFlowNonce = "", ""
 		snapshot.PrimaryChallengeSatisfied = false
 	}
 	return s.startOrReusePrimaryChallenge(ctx, snapshot, userAccount, requestContext)
@@ -1151,17 +1145,19 @@ func (s *Service) startOrReuseRegisterCaptchaChallenge(ctx context.Context, snap
 func (s *Service) refreshOrStartRegisterCaptchaChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*challengefacade.StartChallengeResponse, error) {
 	if strings.TrimSpace(snapshot.RegisterCaptchaIdentifier) != "" {
 		challenge, err := s.challengeClient.GetChallenge(ctx, snapshot.RegisterCaptchaIdentifier)
-		if err == nil {
+		if err == nil && challenge != nil && challenge.ChallengeState == "PENDING" {
 			stepIdentifier := findStepIdentifier(challenge, "IMAGE_CAPTCHA")
 			if stepIdentifier != "" {
 				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.RegisterCaptchaIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier})
-				if refreshErr == nil {
-					snapshot.RegisterCaptchaSatisfied = false
-					return refreshed, nil
+				if refreshErr != nil {
+					return nil, refreshErr
 				}
+
+				snapshot.RegisterCaptchaSatisfied = false
+				return refreshed, nil
 			}
 		}
-		snapshot.RegisterCaptchaIdentifier = ""
+		snapshot.RegisterCaptchaIdentifier, snapshot.RegisterCaptchaFlowNonce = "", ""
 		snapshot.RegisterCaptchaSatisfied = false
 	}
 	return s.startOrReuseRegisterCaptchaChallenge(ctx, snapshot, userAccount, requestContext)

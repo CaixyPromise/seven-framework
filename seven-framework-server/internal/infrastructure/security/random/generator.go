@@ -75,3 +75,20 @@ func generateURLSafe(length int) (string, error) {
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
 }
+
+// Characters samples an ASCII alphabet uniformly with the system random source.
+func (s *Service) Characters(alphabet string, length int) (string, error) {
+	if len(alphabet) == 0 || length <= 0 {
+		return "", fmt.Errorf("invalid random character parameters")
+	}
+	var result strings.Builder
+	limit := big.NewInt(int64(len(alphabet)))
+	for range length {
+		n, err := rand.Int(rand.Reader, limit)
+		if err != nil {
+			return "", err
+		}
+		result.WriteByte(alphabet[n.Int64()])
+	}
+	return result.String(), nil
+}

@@ -144,6 +144,8 @@ export interface LoginRequest {
 }
 
 export interface LoginCaptcha {
+  expiresAt?: string;
+  numeric?: boolean;
   challengeIdentifier?: string;
   stepIdentifier?: string;
   imageBase64?: string;

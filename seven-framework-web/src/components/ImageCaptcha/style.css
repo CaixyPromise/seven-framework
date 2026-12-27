@@ -1,0 +1,31 @@
+.image-captcha {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(100px, 32vw, 120px);
+  align-items: start;
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+.image-captcha-refresh {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid;
+  padding: 0;
+  height: 48px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.image-captcha-refresh:disabled { cursor: wait; }
+.image-captcha-refresh:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.image-captcha-refresh img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.image-captcha-icon {
+  position: absolute;
+  right: 0;
+  top: 0;
+  padding: 2px;
+  font-size: 11px;
+  opacity: 0;
+  color: #124585;
+  background: #ffffffdc;
+  border-bottom-left-radius: 5px;
+}
+.image-captcha-refresh:is(:hover, :focus-visible) .image-captcha-icon { opacity: 1; }

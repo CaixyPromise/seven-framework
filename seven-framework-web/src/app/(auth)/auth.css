@@ -86,16 +86,13 @@
 .login-secondary-button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .auth-form .login-secondary-button { height: 44px; font-size: 14px; min-width: 0; }
 .login-secondary-button > span:last-child { overflow: hidden; text-overflow: ellipsis; }
-.login-captcha-row, .login-email-verify-row {
+.login-email-verify-row {
   display: flex;
   gap: 10px;
   align-items: flex-start;
 }
-.login-captcha-field, .login-email-verify-field { flex: 1; }
-.auth-form .login-email-code-button, .auth-form .login-captcha-button { width: 112px; height: 46px; padding: 0; overflow: hidden; }
-.login-captcha-image { width: 100%; height: 100%; object-fit: contain; }
-.login-captcha-overlay { position: absolute; inset: 0; display: grid; place-items: center; background: #ffffffd9; opacity: 0; }
-.login-captcha-button:is(:hover, :focus-visible, .login-captcha-button-refreshing) .login-captcha-overlay { opacity: 1; }
+.login-email-verify-field { flex: 1; }
+.auth-form .login-email-code-button { width: 112px; height: 46px; padding: 0; overflow: hidden; }
 .auth-form .login-step-header { margin-bottom: 26px; }
 .login-step-toolbar, .login-status {
   display: flex;
@@ -137,7 +134,7 @@
   font-variant-numeric: tabular-nums;
 }
 .login-code-error { margin-top: 8px; color: #b42318; }
-.login-register-grid .login-captcha-button, .login-email-verify-row .login-email-code-button { margin-top: 30px; }
+.login-email-verify-row .login-email-code-button { margin-top: 30px; }
 .login-edit-account { margin-top: 10px; text-align: center; }
 .login-bootstrap { flex-direction: column; gap: 18px; min-height: 100px; }
 
@@ -154,7 +151,7 @@
 @media (max-width: 480px) {
   .login-otp .ant-otp .ant-input { height: 48px; }
   .login-register-grid { gap: 0 10px; }
-  .auth-form .login-captcha-button, .auth-form .login-email-code-button { width: 96px; }
+  .auth-form .login-email-code-button { width: 96px; }
 }
 @media (max-width: 360px) {
   .login-register-grid, .login-secondary-grid, .setup-identity { grid-template-columns: 1fr; }

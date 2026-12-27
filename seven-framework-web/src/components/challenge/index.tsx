@@ -9,7 +9,7 @@ import { OtpForm } from './components/OtpForm';
 import { PasswordForm } from './components/PasswordForm';
 import { RecoveryCodeForm } from './components/RecoveryCodeForm';
 import { PasskeyForm } from './components/PasskeyForm';
-import { CaptchaForm } from './components/CaptchaForm';
+import ImageCaptcha from '@/components/ImageCaptcha';
 import { FailureAlert } from './components/FailureAlert';
 import { resolveStepLabel, resolveStepIcon, type ChallengeFlowAdapter } from './challenge.types';
 
@@ -198,7 +198,9 @@ function VerificationForm({ challengeFlow: flow, currentUserAccount, onCancel, o
   function fields() {
     switch (type) {
       case 'IMAGE_CAPTCHA':
-        return <CaptchaForm codeImage={hint('codeImage')} busy={busy} onRefresh={refresh} />;
+        return <ImageCaptcha expiresAt={hint('captchaExpiresAt')}
+          numeric={typeof hints?.captchaNumeric === 'boolean' ? hints.captchaNumeric : undefined}
+          codeImage={hint('codeImage')} busy={busy} onRefresh={refresh} />;
       case 'PASSWORD_VERIFICATION': return <PasswordForm />;
       case 'TIME_BASED_ONE_TIME_PASSWORD':
         return <OtpForm mode="totp" otpauthUrl={hint('otpauthUrl')} secret={hint('secret')} busy={busy} />;
