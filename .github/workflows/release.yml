@@ -33,19 +33,19 @@ jobs:
             goarch: arm64
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .github/go-version
           cache-dependency-path: seven-framework-server/go.sum
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6.1.1
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: 20.19.5
+          node-version: '24'
           cache: pnpm
           cache-dependency-path: seven-framework-web/pnpm-lock.yaml
       - name: Install gitleaks
@@ -57,7 +57,7 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           COMMIT: ${{ github.sha }}
         run: scripts/release/build.sh "${GITHUB_REF_NAME#v}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: seven-framework-server-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
@@ -77,15 +77,15 @@ jobs:
     needs: verify-package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           path: artifacts
           merge-multiple: true
       - name: Verify archives and classify the tag
         id: release
         run: scripts/release/prepare.sh "$GITHUB_REF_NAME" artifacts >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3.1.1
         with:
           generate_release_notes: true
           prerelease: ${{ steps.release.outputs.prerelease == 'true' }}
