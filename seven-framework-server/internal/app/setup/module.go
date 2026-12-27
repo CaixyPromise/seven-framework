@@ -53,8 +53,6 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, erro
 			ConsoleCallback:    deps.Config.SSO.ConsoleCallback,
 			LoginEnabled:       deps.Config.Login.Enabled,
 			SSOFrontendPrimary: deps.Config.SSO.FrontendPrimaryEnabled,
-			AppVersion:         "dev",
-			AppCommit:          "dev",
 			StartTime:          startTime,
 		},
 		tokenService,

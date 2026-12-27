@@ -12,8 +12,21 @@ import (
 	userfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/buildinfo"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 )
+
+func TestDisabledSetupReportsBuildIdentity(t *testing.T) {
+	service := newTestSetupService(t)
+	service.settings.Setup.Enabled = false
+	status, err := service.GetSetupStatus(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.AppVersion != buildinfo.Version || status.AppCommit != buildinfo.Commit {
+		t.Fatalf("unexpected build identity %q / %q", status.AppVersion, status.AppCommit)
+	}
+}
 
 func TestGetSetupStatusReturnsTokenOnlyWhenUninitialized(t *testing.T) {
 	service := newTestSetupService(t)
@@ -131,8 +144,6 @@ func newTestSetupService(t *testing.T) *Service {
 			},
 			LoginEnabled:       true,
 			SSOFrontendPrimary: true,
-			AppVersion:         "dev",
-			AppCommit:          "dev",
 			StartTime:          start,
 		},
 		tokens,

@@ -15,6 +15,7 @@ import (
 	userfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/buildinfo"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 	"github.com/google/uuid"
 )
@@ -30,8 +31,6 @@ type Settings struct {
 	Setup              config.SetupConfig
 	LoginEnabled       bool
 	SSOFrontendPrimary bool
-	AppVersion         string
-	AppCommit          string
 	StartTime          time.Time
 }
 
@@ -83,8 +82,8 @@ func (s *Service) GetSetupStatus(ctx context.Context) (*setupfacade.SetupStatusD
 			Initialized:   true,
 			OwnerRequired: false,
 			LoginEnabled:  true,
-			AppVersion:    metadataValue(s.settings.AppVersion),
-			AppCommit:     metadataValue(s.settings.AppCommit),
+			AppVersion:    buildinfo.Version,
+			AppCommit:     buildinfo.Commit,
 			StartTime:     s.settings.StartTime.UTC().Format(time.RFC3339Nano),
 			SetupToken:    nil,
 		}, nil
@@ -105,8 +104,8 @@ func (s *Service) GetSetupStatus(ctx context.Context) (*setupfacade.SetupStatusD
 		Initialized:   initialized,
 		OwnerRequired: !initialized,
 		LoginEnabled:  initialized && s.settings.LoginEnabled && s.settings.SSOFrontendPrimary,
-		AppVersion:    metadataValue(s.settings.AppVersion),
-		AppCommit:     metadataValue(s.settings.AppCommit),
+		AppVersion:    buildinfo.Version,
+		AppCommit:     buildinfo.Commit,
 		StartTime:     s.settings.StartTime.UTC().Format(time.RFC3339Nano),
 		SetupToken:    setupToken,
 	}, nil
@@ -337,13 +336,6 @@ func sortedStrings(values []string) []string {
 	}
 	sort.Strings(result)
 	return result
-}
-
-func metadataValue(value string) string {
-	if strings.TrimSpace(value) == "" {
-		return "dev"
-	}
-	return strings.TrimSpace(value)
 }
 
 func maxInt64(left, right int64) int64 {

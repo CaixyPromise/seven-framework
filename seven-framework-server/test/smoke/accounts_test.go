@@ -24,7 +24,7 @@ type session struct {
 	api, origin, device, token, setup string
 }
 
-func verifyAccounts(t *testing.T, api, origin string) {
+func verifyAccounts(t *testing.T, api, origin, identity string) {
 	setup := session{t: t, api: api, origin: origin, device: rand.Text()}
 	for key, want := range map[string]string{"title": "Seven Framework", "shortTitle": "Seven", "themePrimaryColor": "blue"} {
 		item := setup.call("/config-client/SEVEN_FRONTEND_METADATA."+key, nil)
@@ -33,7 +33,15 @@ func verifyAccounts(t *testing.T, api, origin string) {
 		}
 	}
 	t.Log("public title, short title and theme defaults verified")
+	checkIdentity := func(status fields) {
+		t.Helper()
+		version, commit := setup.required(status, "appVersion"), setup.required(status, "appCommit")
+		if !strings.Contains(identity, " version="+version+" commit="+commit+" ") {
+			t.Fatalf("setup version=%s commit=%s disagrees with %s", version, commit, identity)
+		}
+	}
 	status := setup.call("/setup/status", nil)
+	checkIdentity(status)
 	setup.setup = setup.required(status, "setupToken")
 	ownerPassword := "Aa1!" + rand.Text()[:12]
 	memberPassword := "Bb2!" + rand.Text()[:12]
@@ -41,7 +49,8 @@ func verifyAccounts(t *testing.T, api, origin string) {
 		"username": "smokeowner", "nickname": "Owner", "password": ownerPassword, "confirmPassword": ownerPassword,
 	})
 	ownerID := setup.required(owner, "id")
-	t.Log("owner initialized")
+	checkIdentity(setup.call("/setup/status", nil))
+	t.Log("owner initialized, setup identity verified before and after:", identity)
 
 	admin := session{t: t, api: api, origin: origin, device: rand.Text()}
 	admin.login("smokeowner", ownerPassword)

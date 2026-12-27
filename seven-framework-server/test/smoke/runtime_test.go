@@ -40,7 +40,9 @@ func TestSmoke(t *testing.T) {
 	release := os.Getenv("SEVEN_SMOKE_RELEASE_DIR")
 	server := bin + "/server"
 	if release == "" {
-		run(t, exec.Command("go", "build", "-o", server, "../../cmd/seven-framework-server"))
+		const info = "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/buildinfo"
+		flags := "-X " + info + ".Version=0.0.0-smoke -X " + info + ".Commit=abcd1234"
+		run(t, exec.Command("go", "build", "-ldflags", flags, "-o", server, "../../cmd/seven-framework-server"))
 		run(t, exec.Command("go", "build", "-o", bin+"/doctor", "../../cmd/doctor"))
 		run(t, exec.Command("go", "test", "-c", "-o", bin+"/history", "../../internal/infrastructure/datasource/governance"))
 	} else {
@@ -48,6 +50,10 @@ func TestSmoke(t *testing.T) {
 		t.Log("testing extracted release", server)
 	}
 
+	identity := strings.TrimSpace(string(run(t, exec.Command(server, "version"))))
+	if release == "" && !strings.Contains(identity, " version=0.0.0-smoke commit=abcd1234 ") {
+		t.Fatalf("missing injected build identity: %s", identity)
+	}
 	for _, driver := range engines {
 		t.Run(driver, func(t *testing.T) {
 			// Unix socket paths have a short length limit on macOS.
@@ -89,7 +95,7 @@ func TestSmoke(t *testing.T) {
 				t.Log(string(run(t, isolated(dir, bin+"/doctor", dir+"/configs"))))
 			}
 			start(t, isolated(dir, server, args...), "tcp", addr)
-			verifyAccounts(t, "http://"+addr+"/api", origin)
+			verifyAccounts(t, "http://"+addr+"/api", origin, identity)
 			t.Log(string(run(t, isolated(dir, server, "verify", "--config-dir", dir+"/configs"))))
 		})
 	}
