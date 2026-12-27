@@ -82,3 +82,31 @@ func TestOutstandingInvalidationQueryFailsClosedForEveryNonDoneState(t *testing.
 		}
 	}
 }
+
+func TestUnknownScansExcludeAllCacheProtocols(t *testing.T) {
+	raw, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	adapter := NewOutboxAdapter(sqlx.NewDb(raw, "mysql"), nil)
+	for name, scan := range map[string]func(context.Context, int) ([]cachepolicy.OutboxEvent, error){
+		"invalidation": adapter.ListUnknown,
+		"targeted":     adapter.ListTargetedUnknown,
+		"refresh":      adapter.ListRefreshUnknown,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock.ExpectQuery(regexp.QuoteMeta("eventType NOT IN (?,?,?)")).WithArgs(
+				cachepolicy.CacheGovernanceOutboxOwner, cachepolicy.StorageScopeSystemGlobal,
+				cachepolicy.CacheInvalidationEventType, cachepolicy.TargetedCacheInvalidationEventType, cachepolicy.CacheRefreshEventType,
+				sqlmock.AnyArg(), sqlmock.AnyArg(), 10).WillReturnRows(sqlmock.NewRows([]string{"id", "eventType"}).AddRow(1, "CACHE_UNKNOWN"))
+			rows, err := scan(context.Background(), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || rows[0].EventType != "CACHE_UNKNOWN" {
+				t.Fatalf("missing unknown event: %+v", rows)
+			}
+		})
+	}
+}

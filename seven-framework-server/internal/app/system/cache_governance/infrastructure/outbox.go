@@ -143,24 +143,23 @@ func (a *OutboxAdapter) ListUnknown(ctx context.Context, limit int) ([]cachepoli
 	if a == nil || a.store == nil {
 		return nil, fmt.Errorf("cache governance outbox is not configured")
 	}
-	events, err := a.store.ListUnknownReadyForScopePayloadBounded(ctx, cachepolicy.CacheGovernanceOutboxOwner, cachepolicy.StorageScopeSystemGlobal, []string{cachepolicy.CacheInvalidationEventType}, cachepolicy.MaxInvalidationEnvelopeBytes, limit)
+	// The three relays share an owner and scope. A sibling relay's event
+	// must never be claimed as an unsupported protocol.
+	known := []string{
+		cachepolicy.CacheInvalidationEventType,
+		cachepolicy.TargetedCacheInvalidationEventType,
+		cachepolicy.CacheRefreshEventType,
+	}
+	events, err := a.store.ListUnknownReadyForScopePayloadBounded(ctx, cachepolicy.CacheGovernanceOutboxOwner, cachepolicy.StorageScopeSystemGlobal, known, cachepolicy.MaxInvalidationEnvelopeBytes, limit)
 	return mapEvents(events), err
 }
 
 func (a *OutboxAdapter) ListTargetedUnknown(ctx context.Context, limit int) ([]cachepolicy.OutboxEvent, error) {
-	if a == nil || a.store == nil {
-		return nil, fmt.Errorf("cache governance outbox is not configured")
-	}
-	events, err := a.store.ListUnknownReadyForScopePayloadBounded(ctx, cachepolicy.CacheGovernanceOutboxOwner, cachepolicy.StorageScopeSystemGlobal, []string{cachepolicy.TargetedCacheInvalidationEventType}, cachepolicy.MaxInvalidationEnvelopeBytes, limit)
-	return mapEvents(events), err
+	return a.ListUnknown(ctx, limit)
 }
 
 func (a *OutboxAdapter) ListRefreshUnknown(ctx context.Context, limit int) ([]cachepolicy.OutboxEvent, error) {
-	if a == nil || a.store == nil {
-		return nil, fmt.Errorf("cache governance outbox is not configured")
-	}
-	events, err := a.store.ListUnknownReadyForScopePayloadBounded(ctx, cachepolicy.CacheGovernanceOutboxOwner, cachepolicy.StorageScopeSystemGlobal, []string{cachepolicy.CacheRefreshEventType}, cachepolicy.MaxInvalidationEnvelopeBytes, limit)
-	return mapEvents(events), err
+	return a.ListUnknown(ctx, limit)
 }
 
 func (a *OutboxAdapter) Claim(ctx context.Context, id int64, eventType, worker string) (*cachepolicy.Lease, bool, error) {
