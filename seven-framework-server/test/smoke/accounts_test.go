@@ -191,7 +191,19 @@ func (s session) bindOTP(password string) string {
 	step := s.otpStep(challenge)
 	hints, _ := step["userInterfaceHints"].(map[string]any)
 	secret := s.required(hints, "secret")
-	s.respondOTP(challenge, secret)
+	result := s.respondOTP(challenge, secret)
+	codes, _ := result["recoveryCodes"].([]any)
+	if len(codes) == 0 {
+		s.t.Fatal("OTP enrollment did not return recovery codes")
+	}
+	replay := s.call(path+"/respond", fields{
+		"stepIdentifier": s.required(step, "stepIdentifier"),
+		"payload":        fields{"oneTimePassword": "unused"},
+	})
+	if _, exposed := replay["recoveryCodes"]; exposed {
+		s.t.Fatal("completed enrollment returned recovery codes twice")
+	}
+	s.t.Log("recovery codes issued once after enrollment")
 	return secret
 }
 
@@ -207,14 +219,14 @@ func (s session) otpStep(challenge fields) fields {
 	return nil
 }
 
-func (s session) respondOTP(challenge fields, secret string) string {
+func (s session) respondOTP(challenge fields, secret string) fields {
 	code, err := totp.GenerateCode(secret, time.Now())
 	check(s.t, err)
 	result := s.call("/v1/challenges/"+s.required(challenge, "challengeIdentifier")+"/respond", fields{
 		"stepIdentifier": s.required(s.otpStep(challenge), "stepIdentifier"),
 		"payload":        fields{"oneTimePassword": code},
 	})
-	return s.required(result, "proofToken")
+	return result
 }
 
 func (s session) changePermission(action, memberID, secret string) {
@@ -222,7 +234,7 @@ func (s session) changePermission(action, memberID, secret string) {
 	payload := fields{"userId": memberID, "permissionCode": "system:role:list", "reason": "smoke test"}
 	challenge := s.expect(path, payload, apperrors.CodeChallengeRequired, nil)
 	s.expect(path, payload, 0, map[string]string{
-		"Proof-Token": s.respondOTP(challenge, secret),
+		"Proof-Token": s.required(s.respondOTP(challenge, secret), "proofToken"),
 		"Flow-Nonce":  s.required(challenge, "flowNonce"),
 	})
 }

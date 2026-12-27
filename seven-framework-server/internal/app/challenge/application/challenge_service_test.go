@@ -1825,11 +1825,11 @@ func (s *testCompletionStore) ConsumeRecoveryCode(ctx context.Context, session *
 func (s *testCompletionStore) CountAvailableRecoveryCodes(ctx context.Context, session *challengedomain.ChallengeSession) (int, error) {
 	return s.recoveryAvailable, nil
 }
-func (s *testCompletionStore) CompleteTotpBinding(ctx context.Context, session *challengedomain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) error {
-	return nil
+func (s *testCompletionStore) CompleteTotpBinding(ctx context.Context, session *challengedomain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
+	return nil, nil
 }
-func (s *testCompletionStore) CompletePasskeyBinding(ctx context.Context, session *challengedomain.ChallengeSession, registration challengedomain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) error {
-	return nil
+func (s *testCompletionStore) CompletePasskeyBinding(ctx context.Context, session *challengedomain.ChallengeSession, registration challengedomain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
+	return nil, nil
 }
 func (s *testCompletionStore) ResolveAccountName(ctx context.Context, session *challengedomain.ChallengeSession) (string, error) {
 	return "alice", nil
@@ -1878,12 +1878,12 @@ func (s *profileEmailTestStore) ConsumeRecoveryCode(context.Context, *challenged
 	return false, nil
 }
 
-func (s *profileEmailTestStore) CompleteTotpBinding(context.Context, *challengedomain.ChallengeSession, string, time.Time, int) error {
-	return nil
+func (s *profileEmailTestStore) CompleteTotpBinding(context.Context, *challengedomain.ChallengeSession, string, time.Time, int) ([]string, error) {
+	return nil, nil
 }
 
-func (s *profileEmailTestStore) CompletePasskeyBinding(context.Context, *challengedomain.ChallengeSession, challengedomain.PasskeyRegistration, bool, time.Time, int) error {
-	return nil
+func (s *profileEmailTestStore) CompletePasskeyBinding(context.Context, *challengedomain.ChallengeSession, challengedomain.PasskeyRegistration, bool, time.Time, int) ([]string, error) {
+	return nil, nil
 }
 
 func (s *profileEmailTestStore) ResolveAccountName(context.Context, *challengedomain.ChallengeSession) (string, error) {
@@ -1909,4 +1909,60 @@ func (s countingEmailSender) SendChallengeOTP(context.Context, emailinfra.Challe
 		atomic.AddInt32(s.count, 1)
 	}
 	return nil
+}
+
+func TestEnrollmentAndOptionalEmail(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		action     challengedomain.BusinessAction
+		email, otp bool
+		want       int
+		enroll     bool
+	}{
+		{"no factor", challengedomain.BusinessActionProfileEmailUpdate, false, false, 0, true},
+		{"only email", challengedomain.BusinessActionCurrentUserPasswordChange, true, false, 1, false},
+		{"otp and email", challengedomain.BusinessActionCurrentUserPasswordChange, true, true, 2, false},
+		{"diagnostics exclude email", challengedomain.BusinessActionNotificationDeliveryContentView, true, false, 0, true},
+		{"diagnostics with device", challengedomain.BusinessActionNotificationDeliveryContentView, true, true, 1, false},
+		{"missing required passkey", challengedomain.BusinessActionMFAPasskeyDelete, true, true, 0, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &profileEmailTestStore{}
+			if tt.email {
+				store.targetEmail = "test@example.test"
+			}
+			if tt.otp {
+				store.otpSecret = "JBSWY3DPEHPK3PXP"
+			}
+			svc, _ := newTestChallengeServiceWithStore(t, config.ChallengeConfig{SessionTTLSeconds: 300, ProofTokenTTLMinSeconds: 60, ProofTokenTTLMaxSeconds: 300, EmailMaxAttempts: 3, OTPMaxAttempts: 3, WebAuthnChallengeTimeoutSeconds: 60}, store)
+			result, err := svc.StartChallenge(t.Context(), challengefacade.StartChallengeRequest{
+				IssuingServiceName: "system-admin", AudienceServiceNames: []string{"system-admin"}, BusinessAction: string(tt.action), SubjectIdentifier: "user:9001",
+				FlowNonce: "test-flow", IdempotencyKey: "test-key", ExtensionContext: map[string]any{"operationBinding": "test:bound"},
+			})
+			if tt.want == 0 {
+				if err == nil || result != nil {
+					t.Fatal("expected unavailable action")
+				}
+				details, _ := apperrors.From(err).Details().(map[string]any)
+				if (details["enrollmentRequired"] == true) != tt.enroll {
+					t.Fatalf("wrong enrollment guidance: %v", err)
+				}
+				return
+			}
+			if err != nil || len(result.Steps) != tt.want {
+				t.Fatalf("unexpected available methods: %v", err)
+			}
+			for _, step := range result.Steps {
+				if step.ChallengeType == "EMAIL_ONE_TIME_PASSWORD" {
+					expected := "SENT"
+					if tt.otp {
+						expected = "NOT_SENT"
+					}
+					if step.UserInterfaceHints["deliveryState"] != expected {
+						t.Fatalf("expected %s", expected)
+					}
+				}
+			}
+		})
+	}
 }

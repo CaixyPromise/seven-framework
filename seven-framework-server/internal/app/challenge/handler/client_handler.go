@@ -20,6 +20,7 @@ func NewClientHandler(facade challengefacade.ChallengeClientFacade) *ClientHandl
 }
 
 func (c *ClientHandler) Get(ctx context.Context, reqCtx *app.RequestContext) {
+	reqCtx.Response.Header.Set("Cache-Control", "no-store")
 	challengeIdentifier := string(reqCtx.Param("challengeIdentifier"))
 	result, err := c.facade.GetChallenge(ctx, challengeIdentifier)
 	if err != nil {
@@ -41,6 +42,7 @@ func (c *ClientHandler) Respond(ctx context.Context, reqCtx *app.RequestContext)
 		response.Error(reqCtx, err)
 		return
 	}
+	reqCtx.Response.Header.Set("Cache-Control", "no-store")
 	if challengeErr := challengeRespondError(result); challengeErr != nil {
 		response.Error(reqCtx, challengeErr)
 		return
@@ -75,6 +77,7 @@ func challengeRespondError(result *challengefacade.RespondChallengeResponse) err
 }
 
 func (c *ClientHandler) Refresh(ctx context.Context, reqCtx *app.RequestContext) {
+	reqCtx.Response.Header.Set("Cache-Control", "no-store")
 	challengeIdentifier := string(reqCtx.Param("challengeIdentifier"))
 	request := challengefacade.RefreshChallengeRequest{}
 	if len(reqCtx.Request.Body()) > 0 {

@@ -274,6 +274,7 @@ export interface LoginPasskeyVerifyRequest {
   clientDataJSON: string;
   authenticatorData: string;
   signature: string;
+  userHandle?: string;
 }
 
 export interface LoginPasskeyVerifyResult {

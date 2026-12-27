@@ -19,6 +19,7 @@ export interface UserSelfProfileVO {
   userProfile?: string;
   profile?: string;
   userAvatar?: string;
+  avatar?: string;
   status?: number;
   enabled?: boolean;
   passwordChangedAt?: string;

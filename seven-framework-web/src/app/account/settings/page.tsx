@@ -1,204 +1,77 @@
-'use client';
-
-import React, { useState } from 'react';
-import {
-  Menu,
-  Typography,
-  message,
-  Modal,
-  Button,
-  List,
-  Alert,
-} from 'antd';
-import {
-  UserOutlined,
-  SafetyCertificateOutlined,
-  FileTextOutlined,
-  LogoutOutlined,
-} from '@ant-design/icons';
+import { App, Button, ConfigProvider, Modal, Tabs, Typography } from 'antd';
+import { FileTextOutlined, SafetyCertificateOutlined, UserOutlined } from '@ant-design/icons';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
+import { useState, type CSSProperties } from 'react';
+import { regenerateRecoveryCodes } from '@/api/mfaController';
+import { isChallengeRetryError } from '@/lib/http/challenge-orchestrator';
+import { useBrandColor } from '@/hooks/useBrandColor';
+import { useAuthStore } from '@/store/auth';
 import ProfileSection from './components/ProfileSection';
 import SecuritySection from './components/SecuritySection';
 import LogSection from './components/LogSection';
-import {
-  regenerateRecoveryCodes,
-  deleteMfaPasskey,
-  deleteMfaOtpBinding,
-  type MfaBusinessAction,
-  type RegenerateRecoveryCodeResponse,
-} from '@/api/mfaController';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useGlobalChallengeActions } from '@/components/providers/globalChallengeContext';
-import { useLogoutMutation } from '@/hooks/useAuth';
-import { useNavigate } from 'react-router-dom';
-import { isChallengeRetryError } from '@/lib/http/challenge-orchestrator';
+import './settings.css';
 
-const { Title } = Typography;
-
-function extractErrorMessage(error: unknown, fallback: string) {
-  return (error as { message?: string })?.message || fallback;
+export default function AccountSettingsPage() {
+  const userId = useAuthStore((s) => s.user?.id);
+  return <AccountSettings key={userId} />;
 }
 
-function isUserCancelledChallenge(error: unknown) {
-  return isChallengeRetryError(error, 'CHALLENGE_CANCELLED');
-}
-
-function AccountSettingsContent() {
-  const [activeTab, setActiveTab] = useState('profile');
-  const queryClient = useQueryClient();
-  const { startChallenge } = useGlobalChallengeActions();
-  const logoutMutation = useLogoutMutation();
-  const navigate = useNavigate();
-
-  // --- Recovery Codes Logic (Handled at top level due to Modal need) ---
-  const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
-  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([]);
-
-  const regenerateRecoveryCodesMutation = useMutation({
-    mutationFn: () => regenerateRecoveryCodes(),
-    onSuccess: (res) => {
-      const data = res.data as RegenerateRecoveryCodeResponse;
-      if (data && data.recoveryCodes) {
-        setRecoveryCodes(data.recoveryCodes);
-        setRecoveryModalOpen(true);
-      }
+function AccountSettings() {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('tab');
+  const active = requested === 'security' || requested === 'logs' ? requested : 'profile';
+  const { message } = App.useApp();
+  const color = useBrandColor();
+  const client = useQueryClient();
+  const [codes, setCodes] = useState<string[]>([]);
+  const regenerate = useMutation({
+    mutationFn: async () => {
+      const res = await regenerateRecoveryCodes();
+      if (res.data?.recoveryCodes?.length) setCodes(res.data.recoveryCodes);
+      else message.error('未收到恢复码，请重新生成');
     },
-    onError: (error: unknown) => {
-      if (isUserCancelledChallenge(error)) {
-        return;
-      }
-      message.error(extractErrorMessage(error, '重置失败'));
+    onSuccess: () => client.invalidateQueries({ queryKey: ['account-settings', 'mfa-status'] }),
+    onError: (error) => {
+      if (!isChallengeRetryError(error, 'CHALLENGE_CANCELLED')) message.error('生成恢复码失败，请重试');
     },
   });
 
-  const handleStartChallenge = async (action: MfaBusinessAction, context?: Record<string, unknown>) => {
-    await startChallenge({ action, extensionContext: context });
-  };
-
-  const handleRegenerateRecoveryCodes = () => {
-    regenerateRecoveryCodesMutation.mutate();
-  };
-
-  const handleDeletePasskey = async (credentialIdentifier: string) => {
-    await deleteMfaPasskey(credentialIdentifier);
-    message.success('Passkey 已删除');
-    await queryClient.invalidateQueries({ queryKey: ['account-settings', 'passkeys'] });
-    await queryClient.invalidateQueries({ queryKey: ['account-settings', 'mfa-status'] });
-  };
-
-  const handleDeleteOtpBinding = async () => {
-    await deleteMfaOtpBinding();
-    message.success('OTP 已解绑');
-    await queryClient.invalidateQueries({ queryKey: ['account-settings', 'mfa-status'] });
-  };
-
-  const handleLogout = async () => {
-    await logoutMutation.mutateAsync();
-    message.success('已退出登录');
-    navigate('/login', { replace: true });
-  };
-
-  const menuItems = [
-    {
-      key: 'profile',
-      icon: <UserOutlined />,
-      label: '个人资料',
-    },
-    {
-      key: 'security',
-      icon: <SafetyCertificateOutlined />,
-      label: '账号安全',
-    },
-    {
-      key: 'logs',
-      icon: <FileTextOutlined />,
-      label: '操作日志',
-    },
-  ];
-
   return (
-    <div className="min-h-screen bg-slate-50">
-      <div className="max-w-7xl mx-auto py-8 px-4 sm:px-6 lg:px-8">
-        <div className="mb-6">
-          <Title level={2}>账号设置</Title>
-          <p className="text-slate-500">管理您的个人资料、安全设置与操作记录</p>
-        </div>
-
-        <div className="flex flex-col lg:flex-row gap-8 items-stretch">
-          {/* Sidebar Navigation */}
-          <div className="lg:w-64 flex-shrink-0 flex flex-col">
-            <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden h-full">
-              <Menu
-                mode="inline"
-                selectedKeys={[activeTab]}
-                onClick={(e) => setActiveTab(e.key)}
-                items={menuItems}
-                className="border-none py-2"
-                style={{ borderInlineEnd: 'none' }}
-              />
-              <div className="border-t border-slate-100 p-2 mt-2">
-                <Button
-                  type="text"
-                  danger
-                  block
-                  icon={<LogoutOutlined />}
-                  loading={logoutMutation.isPending}
-                  onClick={handleLogout}
-                >
-                  退出登录
-                </Button>
-              </div>
-            </div>
-          </div>
-
-          {/* Main Content */}
-          <div className="flex-1 min-w-0">
-            {activeTab === 'profile' && <ProfileSection />}
-            {activeTab === 'security' && (
-              <SecuritySection
-                onStartChallenge={handleStartChallenge}
-                onRegenerateRecoveryCodes={handleRegenerateRecoveryCodes}
-                recoveryCodesLoading={regenerateRecoveryCodesMutation.isPending}
-                onDeletePasskey={handleDeletePasskey}
-                onDeleteOtpBinding={handleDeleteOtpBinding}
-              />
-            )}
-            {activeTab === 'logs' && <LogSection />}
-          </div>
-        </div>
-      </div>
-
-      <Modal
-        title="新的恢复码已生成"
-        open={recoveryModalOpen}
-        footer={[
-          <Button key="ok" type="primary" onClick={() => setRecoveryModalOpen(false)}>
-            我已保存，关闭
-          </Button>
-        ]}
-        onCancel={() => setRecoveryModalOpen(false)}
-      >
-        <Alert
-          title="警告"
-          description="请立即保存下列代码。关闭窗口后将无法再次查看。"
-          type="warning"
-          showIcon
-          className="mb-4"
+    <ConfigProvider theme={{
+      token: { colorPrimary: color, colorBorder: '#d6deea', colorBgContainer: '#fff', borderRadius: 8 },
+      components: {
+        Button: { borderRadius: 9, controlHeight: 38 },
+        Input: { activeBorderColor: color, borderRadius: 9, controlHeight: 42 },
+      },
+    }}>
+      <section className="account-settings" style={{ '--account-brand': color } as CSSProperties} aria-label="个人中心">
+        <Tabs
+          activeKey={active}
+          onChange={(key) => setParams((previous) => {
+            const next = new URLSearchParams(previous);
+            if (key === 'profile') next.delete('tab');
+            else next.set('tab', key);
+            return next;
+          })}
+          items={[
+            { key: 'profile', icon: <UserOutlined />, label: '个人资料', children: <ProfileSection /> },
+            { key: 'security', icon: <SafetyCertificateOutlined />, label: '账号安全', children: (
+              <SecuritySection onRecoveryCodes={setCodes} onRegenerate={() => regenerate.mutate()} regenerating={regenerate.isPending} />
+            ) },
+            { key: 'logs', icon: <FileTextOutlined />, label: '操作日志', children: <LogSection /> },
+          ]}
         />
-        <div className="max-h-60 overflow-y-auto bg-slate-50 p-4 rounded-lg border border-slate-200 font-mono">
-          <List
-            dataSource={recoveryCodes}
-            renderItem={(code) => (
-              <List.Item className="!py-2 !border-b-0">
-                <Typography.Text copyable>{code}</Typography.Text>
-              </List.Item>
-            )}
-          />
+      </section>
+      <Modal title="保存恢复码" open={codes.length > 0} closable={false} keyboard={false}
+        mask={{ closable: false }} destroyOnHidden
+        footer={<Button type="primary" onClick={() => { setCodes([]); regenerate.reset(); }}>我已保存</Button>}>
+        <p>请保存这组新恢复码。旧码已失效，关闭后无法再次查看。</p>
+        <div className="account-codes">
+          {codes.map((code) => <Typography.Text key={code} copyable>{code}</Typography.Text>)}
         </div>
+        <Typography.Text copyable={{ text: codes.join('\n') }}>复制全部恢复码</Typography.Text>
       </Modal>
-    </div>
+    </ConfigProvider>
   );
-}
-
-export default function AccountSettingsPage() {
-  return <AccountSettingsContent />;
 }

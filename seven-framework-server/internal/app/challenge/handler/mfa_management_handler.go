@@ -84,6 +84,7 @@ func (c *MfaManagementHandler) RegenerateRecoveryCodesInternal(ctx context.Conte
 }
 
 func (c *MfaManagementHandler) RegenerateRecoveryCodesForCurrentUser(ctx context.Context, reqCtx *app.RequestContext) {
+	reqCtx.Response.Header.Set("Cache-Control", "no-store")
 	userID, err := currentUserID(reqCtx)
 	if err != nil {
 		response.Error(reqCtx, err)
@@ -177,6 +178,7 @@ func hasRole(roles []string, expected string) bool {
 }
 
 func (c *MfaManagementHandler) StartMfaChallenge(ctx context.Context, reqCtx *app.RequestContext) {
+	reqCtx.Response.Header.Set("Cache-Control", "no-store")
 	userID, err := currentUserID(reqCtx)
 	if err != nil {
 		response.Error(reqCtx, err)

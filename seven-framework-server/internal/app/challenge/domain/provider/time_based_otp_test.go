@@ -59,15 +59,15 @@ func (f *fakeSubjectStore) CountAvailableRecoveryCodes(ctx context.Context, sess
 	return f.recoveryCount, nil
 }
 
-func (f *fakeSubjectStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) error {
+func (f *fakeSubjectStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	f.completedSecret = plainSecret
 	f.recoveryBatch = recoveryBatchSize
-	return nil
+	return nil, nil
 }
 
-func (f *fakeSubjectStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) error {
+func (f *fakeSubjectStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	f.recoveryBatch = recoveryBatchSize
-	return nil
+	return nil, nil
 }
 
 func (f *fakeSubjectStore) ListPasskeys(ctx context.Context, session *domain.ChallengeSession) ([]domain.PasskeyRegistration, error) {

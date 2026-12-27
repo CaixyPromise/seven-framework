@@ -2,6 +2,7 @@ const AUTH_SESSION_SYNC_CHANNEL = 'seven-auth-session';
 const AUTH_SESSION_SYNC_STORAGE_KEY = 'seven:auth:session:event';
 
 export type AuthSessionSyncEvent =
+  | { type: 'login'; subject: string; at: number }
   | {
       type: 'logout';
       at: number;

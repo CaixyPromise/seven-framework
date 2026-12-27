@@ -141,8 +141,8 @@ func (f *fakeMfaCredentialFacade) UpsertTotpCredential(context.Context, credenti
 	return nil
 }
 
-func (f *fakeMfaCredentialFacade) CompleteTotpBinding(context.Context, credentialfacade.CompleteTotpBindingCommand) error {
-	return nil
+func (f *fakeMfaCredentialFacade) CompleteTotpBinding(context.Context, credentialfacade.CompleteTotpBindingCommand) ([]string, error) {
+	return nil, nil
 }
 
 func (f *fakeMfaCredentialFacade) DisableTotpCredential(context.Context, int64) (bool, error) {
@@ -166,8 +166,8 @@ func (f *fakeMfaCredentialFacade) SavePasskeyCredential(context.Context, credent
 	return nil
 }
 
-func (f *fakeMfaCredentialFacade) CompletePasskeyBinding(context.Context, credentialfacade.CompletePasskeyBindingCommand) error {
-	return nil
+func (f *fakeMfaCredentialFacade) CompletePasskeyBinding(context.Context, credentialfacade.CompletePasskeyBindingCommand) ([]string, error) {
+	return nil, nil
 }
 
 func (f *fakeMfaCredentialFacade) DisablePasskeyCredential(context.Context, int64, string) (bool, error) {

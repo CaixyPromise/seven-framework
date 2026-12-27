@@ -20,9 +20,10 @@ interface AuthState {
   }) => void;
   clearUser: () => void;
   clearSession: () => void;
+  clearTabSession: () => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   accessToken: null,
   tokenType: null,
@@ -44,6 +45,9 @@ export const useAuthStore = create<AuthState>((set) => ({
   clearUser: () => set({ user: null }),
   clearSession: () => {
     clearAuthModeHint();
+    get().clearTabSession();
+  },
+  clearTabSession: () => {
     clearStoredSsoRefreshToken();
     set({
       user: null,

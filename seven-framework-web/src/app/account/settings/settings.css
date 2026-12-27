@@ -1,0 +1,108 @@
+.account-settings {
+  --line: #e6ebf2;
+  --muted: #617089;
+  max-width: 960px;
+  margin-inline: auto;
+  padding: 0 32px 28px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: #17243b;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.account-container .ant-pro-page-container-warp-page-header { max-width: 1040px; margin-inline: auto; }
+.account-settings .ant-tabs-nav { margin: 0; }
+.account-settings .ant-tabs-tab { padding-block: 18px; font-weight: 500; }
+.account-settings .ant-tabs-tab-icon:not(:last-child) { margin-inline-end: 7px; }
+.account-settings .ant-tabs-tabpane { min-width: 0; padding-top: 6px; }
+.account-settings .ant-skeleton { margin-block: 20px; }
+.settings-identity, .settings-save, .settings-email, .settings-retry,
+.settings-device, .settings-log-tools, .settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.settings-identity {
+  padding: 20px 0 24px;
+  gap: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.settings-label { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.settings-label strong { display: block; color: #17243b; font-size: 15px; font-weight: 600; }
+.settings-label strong:not(:last-child) { margin-bottom: 4px; }
+.settings-identity .settings-label strong { font-size: 20px; }
+.settings-identity .ant-badge-status-text { color: var(--muted); font-size: 13px; }
+.settings-fields, .account-codes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); column-gap: 22px; }
+.account-settings .ant-form-item { margin-bottom: 20px; }
+.account-settings .ant-form-item-label > label { font-weight: 500; }
+.account-settings .ant-input-prefix, .settings-email > .anticon { color: #8392a9; margin-right: 8px; }
+.settings-email { padding: 0 12px; background: #f6f8fc; min-height: 42px; border-radius: 9px; gap: 0; }
+.settings-email span:nth-child(2) { flex: 1; min-width: 0; }
+.settings-email .ant-btn { padding-inline: 10px 0; }
+.settings-save { justify-content: flex-end; padding-top: 16px; }
+.settings-save .ant-btn { min-width: 104px; }
+.settings-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 40px minmax(0,1fr) auto;
+  gap: 14px;
+  padding-block: 18px;
+}
+.settings-row + .settings-row, .settings-device + .settings-row, .settings-external { border-top: 1px solid var(--line); }
+.settings-icon {
+  display: grid;
+  place-items: center;
+  font-size: 20px;
+  background: color-mix(in srgb, var(--account-brand) 9%, white);
+  color: var(--account-brand);
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+.settings-device { padding: 12px 14px; border-radius: 10px; margin: 0 0 14px 54px; background: #f6f8fc; }
+.settings-actions { flex-wrap: wrap; gap: 6px; justify-content: end; }
+.settings-external h3 { font-weight: 600; font-size: 16px; margin-top: 22px; }
+.settings-retry { justify-content: center; padding-block: 28px; }
+.account-codes { font-family: monospace; padding: 16px; background: #f6f8fc; margin-block: 16px; gap: 12px; overflow-wrap: anywhere; }
+.settings-log-tools { justify-content: space-between; color: var(--muted); padding-block: 14px; }
+.settings-logs { list-style: none; padding: 0; margin: 0 0 18px; }
+.settings-logs li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding-block: 14px;
+  border-top: 1px solid var(--line);
+}
+.settings-origin { color: var(--muted); font-size: 13px; }
+@container (max-width: 570px) {
+  .settings-fields { grid-template-columns: 1fr; }
+  .settings-logs li { grid-template-columns: minmax(0,1fr) auto; gap: 4px; align-items: start; }
+  .settings-origin { grid-area: 2 / 1 / 3 / -1; }
+  .settings-row { grid-template-columns: 40px minmax(0,1fr); gap: 10px; }
+  .settings-actions { grid-column: 2; justify-content: start; }
+  .settings-row:has(.settings-actions > :only-child) {
+    grid-template-columns: 40px minmax(0,1fr) auto;
+  }
+  .settings-row .settings-actions:has(> :only-child) { grid-column: 3; }
+  .settings-device { margin-left: 0; }
+  .settings-identity { gap: 10px; flex-wrap: wrap; }
+  .settings-identity .settings-label { min-width: 82px; }
+  .account-settings .ant-tabs-tab .ant-tabs-tab-icon { display: none; }
+  .account-settings .ant-tabs-nav-list { width: 100%; justify-content: space-between; }
+  .account-settings .ant-tabs-tab + .ant-tabs-tab { margin-inline-start: 0; }
+  .account-settings .ant-tabs-tab { padding-block: 14px; }
+}
+@container (max-width: 290px) {
+  .settings-identity .ant-avatar { max-width: 46px; max-height: 46px; }
+  .settings-identity .settings-label { min-width: 70px; }
+  .settings-identity .ant-btn, .settings-actions .ant-btn { padding-inline: 9px; }
+  .settings-identity .ant-badge-status-text { font-size: 12px; margin-inline-start: 4px; }
+}
+@media (max-width: 767px) {
+  .account-container.ant-pro-page-container { padding: 0 !important; }
+  .account-container .ant-pro-page-container-children-container { padding-inline: 12px; }
+  .account-settings { padding: 0 16px 18px; }
+}

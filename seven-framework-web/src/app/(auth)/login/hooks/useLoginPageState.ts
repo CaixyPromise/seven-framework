@@ -141,6 +141,9 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
   const [checkingPasswordState, setCheckingPasswordState] = useState(false);
   const [refreshingCaptcha, setRefreshingCaptcha] = useState(false);
   const [submittingPassword, setSubmittingPassword] = useState(false);
+  const [devicePrompt, setDevicePrompt] = useState<AbortController | null>(null);
+  useEffect(() => () => devicePrompt?.abort(), [devicePrompt]);
+
   const [startingPasskey, setStartingPasskey] = useState(false);
   const [verifyingTotp, setVerifyingTotp] = useState(false);
   const lockExpiresAt = useMemo(
@@ -190,7 +193,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
 
   const replaceExpiredLoginSession = useCallback(async (normalizedAccount: string) => {
     if (!loginTransactionId) {
-      throw new Error('登录事务尚未就绪，请稍后重试');
+      throw new Error('正在准备登录，请稍后重试');
     }
     clearError();
     setPasswordState(DEFAULT_PASSWORD_STATE);
@@ -203,7 +206,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
   const ensureLoginTransactionForAccount = useCallback(async (normalizedAccount: string) => {
     const previousAccount = currentAccount.trim();
     if (!loginTransactionId) {
-      throw new Error('登录事务尚未就绪，请稍后重试');
+      throw new Error('正在准备登录，请稍后重试');
     }
     if (!previousAccount || previousAccount === normalizedAccount) {
       return { loginTransactionId, loginContextId: loginContextId || '' };
@@ -259,7 +262,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
           applyPasswordPreflightState(refreshedState);
           return refreshedState;
         } catch (refreshError) {
-          const nextMessage = readErrorMessage(refreshError, '登录事务已失效，请稍后重试');
+          const nextMessage = readErrorMessage(refreshError, '登录已过期，请稍后重试');
           setErrorMessage(nextMessage);
           return null;
         }
@@ -315,7 +318,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
   }) => {
     const normalizedAccount = values.userAccount.trim();
     if (!loginTransactionId) {
-      setErrorMessage('登录事务尚未就绪，请稍后重试');
+      setErrorMessage('正在准备登录，请稍后重试');
       return;
     }
     setSubmittingPassword(true);
@@ -353,7 +356,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
           await applyPasswordSubmitResult(refreshedResult, values);
           return;
         } catch (refreshError) {
-          const nextMessage = readErrorMessage(refreshError, '登录事务已失效，请重新输入账号密码');
+          const nextMessage = readErrorMessage(refreshError, '登录已过期，请重新输入账号和密码');
           setErrorMessage(nextMessage);
           return;
         }
@@ -385,8 +388,19 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     if (!startResult?.stepIdentifier) {
       throw new Error('通行密钥挑战返回为空');
     }
+    const prompt = new AbortController();
+    setDevicePrompt(prompt);
     setStage('passkeyPrompt');
-    const payload = await createPasskeyAssertionPayload(startResult.userInterfaceHints);
+    const payload = await createPasskeyAssertionPayload(startResult.userInterfaceHints, prompt.signal)
+      .catch((error) => {
+        if (!prompt.signal.aborted) throw error;
+        return null;
+      })
+      .finally(() => setDevicePrompt(null));
+    if (!payload || prompt.signal.aborted) {
+      setStage('password');
+      return;
+    }
     const verifyResponse = await verifyLoginPasskey({
       loginTransactionId: activeLoginTransactionId,
       userAccount: normalizedAccount,
@@ -394,6 +408,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
       clientDataJSON: payload.clientDataJSON,
       authenticatorData: payload.authenticatorData,
       signature: payload.signature,
+      userHandle: payload.userHandle,
     });
     const verifyResult: LoginPasskeyVerifyResult | undefined = verifyResponse.data;
     if (!verifyResult) {
@@ -414,13 +429,13 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
       return;
     }
     setStage('password');
-    setErrorMessage('通行密钥验证未通过，请重试或改用密码登录。');
+    setErrorMessage('通行密钥验证未通过，请重试。');
   }, [applyPasswordState, handleAuthenticated]);
 
   const startPasskey = useCallback(async (userAccount: string) => {
     const normalizedAccount = userAccount.trim();
     if (!loginTransactionId) {
-      setErrorMessage('登录事务尚未就绪，请稍后重试');
+      setErrorMessage('正在准备登录，请稍后重试');
       return;
     }
     if (!normalizedAccount) {
@@ -442,7 +457,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
         normalizedAccount,
       );
     } catch (error) {
-      if (isPasskeyPrimaryStageCompletedError(error)) {
+      if (isPasskeyPrimaryStageCompletedError(error) || isExpiredLoginSessionError(error)) {
         try {
           const refreshedSession = await replaceExpiredLoginSession(normalizedAccount);
           await executePasskeyFlow(
@@ -451,37 +466,16 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
             normalizedAccount,
           );
           return;
-        } catch (refreshError) {
-          const nextMessage = readErrorMessage(refreshError, '登录事务已刷新失败，请重试通行密钥');
+        } catch {
           setStage('password');
-          setErrorMessage(nextMessage);
+          setErrorMessage('未完成验证，请重新选择通行密钥。');
           return;
         }
       }
-      if (isExpiredLoginSessionError(error)) {
-        try {
-          const refreshedSession = await replaceExpiredLoginSession(normalizedAccount);
-          await executePasskeyFlow(
-            refreshedSession.loginTransactionId,
-            refreshedSession.loginContextId,
-            normalizedAccount,
-          );
-          return;
-        } catch (refreshError) {
-          const nextMessage = readErrorMessage(refreshError, '登录事务已失效，请重新点击通行密钥');
-          setStage('password');
-          setErrorMessage(nextMessage);
-          return;
-        }
-      }
-      if (isPasskeyCancelledError(error)) {
-        setStage('password');
-        setErrorMessage('已取消通行密钥验证，可再次点击重试。');
-        return;
-      }
-      const nextMessage = readErrorMessage(error, '通行密钥验证失败');
       setStage('password');
-      setErrorMessage(nextMessage);
+      setErrorMessage(isPasskeyCancelledError(error)
+        ? '通行密钥验证已取消或超时，请重试。'
+        : '无法使用通行密钥，请检查设备设置后重试。');
     } finally {
       setStartingPasskey(false);
     }
@@ -495,7 +489,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
 
   const submitTotp = useCallback(async (otpCode: string) => {
     if (!loginTransactionId || !currentAccount) {
-      setErrorMessage('登录上下文已失效，请重新输入账号密码');
+      setErrorMessage('登录已过期，请返回重新登录');
       return;
     }
     setVerifyingTotp(true);
@@ -524,7 +518,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
         });
         return;
       }
-      setErrorMessage('无效的动态验证码，请检查您的身份验证器应用。');
+      setErrorMessage('验证码不正确，请输入最新的 6 位数字。');
     } catch (error) {
       if (isExpiredLoginSessionError(error)) {
         try {
@@ -538,16 +532,15 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
           if (refreshedState) {
             applyPasswordPreflightState(refreshedState);
           }
-          setErrorMessage('登录事务已刷新，请重新输入密码');
+          setErrorMessage('请重新输入密码');
           return;
         } catch (refreshError) {
-          const nextMessage = readErrorMessage(refreshError, '登录事务已失效，请重新输入账号密码');
+          const nextMessage = readErrorMessage(refreshError, '登录已过期，请重新输入账号和密码');
           setErrorMessage(nextMessage);
           return;
         }
       }
-      const nextMessage = readErrorMessage(error, '动态验证码校验失败');
-      setErrorMessage(nextMessage);
+      setErrorMessage('验证失败，请检查验证码后重试。');
     } finally {
       setVerifyingTotp(false);
     }
@@ -561,25 +554,18 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     replaceExpiredLoginSession,
   ]);
 
-  const returnToLocked = useCallback(() => {
-    clearError();
-    setStage(passwordState.locked ? 'locked' : 'password');
-  }, [clearError, passwordState.locked]);
-
   useEffect(() => {
     setStage('password');
     setPasswordState(DEFAULT_PASSWORD_STATE);
     setErrorMessage('');
   }, [loginTransactionId]);
 
-  useEffect(() => {
-    if (!currentAccount || !lockExpiresAt) {
-      return;
-    }
-    if (stage === 'locked' && Number(lockExpiresAt) <= Date.now()) {
-      void checkPasswordState(currentAccount);
-    }
-  }, [checkPasswordState, currentAccount, lockExpiresAt, stage]);
+  const returnToLogin = useCallback(() => {
+    clearError();
+    setPasswordState(DEFAULT_PASSWORD_STATE);
+    setStage('password');
+    // Retain the previous account binding until a new login session is requested.
+  }, [clearError]);
 
   return {
     stage,
@@ -592,6 +578,8 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     checkingPasswordState,
     refreshingCaptcha,
     submittingPassword,
+    devicePrompt,
+    returnToLogin,
     startingPasskey,
     verifyingTotp,
     clearError,
@@ -600,6 +588,5 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     submitPassword,
     startPasskey,
     submitTotp,
-    returnToLocked,
   };
 }

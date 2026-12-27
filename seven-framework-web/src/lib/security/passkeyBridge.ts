@@ -39,11 +39,13 @@ export function isPasskeyBridgeMessage(data: unknown, expectedType: string) {
 
 export async function runPasskeyInLocalhostBridge(
   request: PasskeyBridgeRequest,
+  signal?: AbortSignal,
 ): Promise<PasskeyBridgeResult> {
   if (typeof window === 'undefined') {
     throw new Error('当前环境不支持 Passkey 桥接');
   }
 
+  signal?.throwIfAborted();
   const bridgeUrl = resolveBridgeUrl();
   const bridgeOrigin = bridgeUrl.origin;
   const popup = window.open(
@@ -65,6 +67,7 @@ export async function runPasskeyInLocalhostBridge(
         return;
       }
       settled = true;
+      signal?.removeEventListener('abort', abort);
       window.removeEventListener('message', handleMessage);
       window.clearInterval(closeWatcher);
       window.clearTimeout(timeoutId);
@@ -75,13 +78,18 @@ export async function runPasskeyInLocalhostBridge(
       reject(new Error(message));
     };
 
+    const abort = () => {
+      fail('已取消验证');
+      popup.close();
+    };
+
     const succeed = (payload: PasskeyBridgeResult) => {
       cleanup();
       resolve(payload);
     };
 
     const handleMessage = (event: MessageEvent<unknown>) => {
-      if (event.origin !== bridgeOrigin) {
+      if (event.source !== popup || event.origin !== bridgeOrigin) {
         return;
       }
 
@@ -125,6 +133,7 @@ export async function runPasskeyInLocalhostBridge(
       popup.close();
     }, 90_000);
 
+    signal?.addEventListener('abort', abort);
     window.addEventListener('message', handleMessage);
   });
 }

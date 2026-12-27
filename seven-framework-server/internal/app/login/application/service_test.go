@@ -1600,8 +1600,8 @@ func (f *fakeCredentialFacade) FindActiveTotpSecretByUserID(context.Context, int
 func (f *fakeCredentialFacade) UpsertTotpCredential(context.Context, credentialfacade.UpsertTotpCredentialCommand) error {
 	return nil
 }
-func (f *fakeCredentialFacade) CompleteTotpBinding(context.Context, credentialfacade.CompleteTotpBindingCommand) error {
-	return nil
+func (f *fakeCredentialFacade) CompleteTotpBinding(context.Context, credentialfacade.CompleteTotpBindingCommand) ([]string, error) {
+	return nil, nil
 }
 func (f *fakeCredentialFacade) DisableTotpCredential(context.Context, int64) (bool, error) {
 	return true, nil
@@ -1616,8 +1616,8 @@ func (f *fakeCredentialFacade) FindActivePasskeyByCredentialKey(context.Context,
 func (f *fakeCredentialFacade) SavePasskeyCredential(context.Context, credentialfacade.SavePasskeyCredentialCommand) error {
 	return nil
 }
-func (f *fakeCredentialFacade) CompletePasskeyBinding(context.Context, credentialfacade.CompletePasskeyBindingCommand) error {
-	return nil
+func (f *fakeCredentialFacade) CompletePasskeyBinding(context.Context, credentialfacade.CompletePasskeyBindingCommand) ([]string, error) {
+	return nil, nil
 }
 func (f *fakeCredentialFacade) DisablePasskeyCredential(context.Context, int64, string) (bool, error) {
 	return true, nil

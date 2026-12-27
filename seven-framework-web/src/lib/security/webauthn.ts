@@ -22,6 +22,7 @@ export interface PasskeyAssertionPayload {
   clientDataJSON: string;
   authenticatorData: string;
   signature: string;
+  userHandle?: string;
 }
 
 const WEBAUTHN_PUBLIC_KEY = 'public-key';
@@ -79,9 +80,13 @@ function resolveEffectiveRpId(rpIdHint: string) {
   return hostName;
 }
 
+export function supportsPasskey() {
+  return typeof window !== 'undefined' && Boolean(window.PublicKeyCredential && window.navigator.credentials);
+}
+
 function ensureWebAuthnSupport() {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined' || !window.PublicKeyCredential) {
-    throw new Error('当前浏览器不支持 Passkey/WebAuthn');
+  if (!supportsPasskey()) {
+    throw new Error('当前浏览器不支持通行密钥');
   }
 }
 
@@ -117,6 +122,7 @@ export async function createPasskeyRegistrationPayload(
   hints: Record<string, unknown> | undefined,
   userName: string,
   displayName?: string,
+  signal?: AbortSignal,
 ): Promise<PasskeyRegistrationPayload> {
   ensureWebAuthnSupport();
 
@@ -136,6 +142,7 @@ export async function createPasskeyRegistrationPayload(
   const finalDisplayName = (displayName || '').trim() || 'My Passkey';
 
   const createOptions: CredentialCreationOptions = {
+    signal,
     publicKey: {
       challenge: base64UrlToArrayBuffer(challenge),
       rp: {
@@ -183,6 +190,7 @@ export async function createPasskeyRegistrationPayload(
 
 export async function createPasskeyAssertionPayload(
   hints: Record<string, unknown> | undefined,
+  signal?: AbortSignal,
 ): Promise<PasskeyAssertionPayload> {
   ensureWebAuthnSupport();
 
@@ -200,6 +208,7 @@ export async function createPasskeyAssertionPayload(
   const allowCredentials = toCredentialDescriptors(hints?.allowCredentialIds);
 
   const getOptions: CredentialRequestOptions = {
+    signal,
     publicKey: {
       challenge: base64UrlToArrayBuffer(challenge),
       rpId,
@@ -220,5 +229,6 @@ export async function createPasskeyAssertionPayload(
     clientDataJSON: arrayBufferToBase64Url(response.clientDataJSON),
     authenticatorData: arrayBufferToBase64Url(response.authenticatorData),
     signature: arrayBufferToBase64Url(response.signature),
+    userHandle: response.userHandle ? arrayBufferToBase64Url(response.userHandle) : undefined,
   };
 }

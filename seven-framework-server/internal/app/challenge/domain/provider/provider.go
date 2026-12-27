@@ -29,8 +29,8 @@ type SubjectCredentialStore interface {
 	FindPasskey(ctx context.Context, credentialKey string) (*domain.PasskeyRegistration, error)
 	UpdatePasskeyUsage(ctx context.Context, credentialKey string, signCount int64, usedAt time.Time) error
 	ConsumeRecoveryCode(ctx context.Context, session *domain.ChallengeSession, recoveryCode string, usedAt time.Time) (bool, error)
-	CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) error
-	CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) error
+	CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) ([]string, error)
+	CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) ([]string, error)
 	ResolveAccountName(ctx context.Context, session *domain.ChallengeSession) (string, error)
 	ResolveTargetEmail(ctx context.Context, session *domain.ChallengeSession) (string, error)
 }

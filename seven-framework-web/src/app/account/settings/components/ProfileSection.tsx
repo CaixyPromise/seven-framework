@@ -3,21 +3,17 @@
 import React, { useEffect, useRef } from 'react';
 import {
     Button,
-    Card,
-    Col,
+    Skeleton,
     Form,
     Input,
     Modal,
-    Row,
     message,
-    Tag,
-    Typography,
+    Badge,
 } from 'antd';
 import {
     UserOutlined,
     MailOutlined,
     PhoneOutlined,
-    IdcardOutlined,
     CameraOutlined,
 } from '@ant-design/icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -35,7 +31,8 @@ import { checkFileExist, uploadFile } from '@/api/fileController';
 import { computeSha256Hex } from '@/utils/crypto';
 import PixelAvatar from '@/components/user/PixelAvatar';
 
-const { Title, Text } = Typography;
+import { LoadError } from './SettingsRow';
+import { CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 
 type AvatarCommitResult = {
     userAvatar?: string;
@@ -63,23 +60,9 @@ function EmailChangeModal({
 }: EmailChangeModalProps) {
     const [form] = Form.useForm<UserSelfEmailUpdateRequest>();
 
-    useEffect(() => {
-        if (!open) {
-            form.resetFields();
-            return;
-        }
-        form.setFieldsValue({
-            userEmail: initialEmail,
-        });
-    }, [form, initialEmail, open]);
-
-    if (!open) {
-        return null;
-    }
-
     return (
         <Modal
-            title="修改邮箱"
+            title={initialEmail ? '修改邮箱' : '绑定邮箱'}
             open={open}
             onCancel={() => {
                 if (loading) {
@@ -88,34 +71,36 @@ function EmailChangeModal({
                 onCancel();
             }}
             onOk={() => form.submit()}
-            okText="提交修改"
+            okText="确认修改"
+            cancelText="取消"
             confirmLoading={loading}
             destroyOnHidden
         >
             <Form
                 form={form}
                 layout="vertical"
+                disabled={loading}
                 onFinish={onSubmit}
                 requiredMark={false}
             >
                 <Form.Item
-                    label="新邮箱"
+                    label={initialEmail ? '新邮箱' : '邮箱'}
                     name="userEmail"
                     rules={[
                         { required: true, message: '请输入新邮箱' },
                         { type: 'email', message: '请输入有效的邮箱地址' },
+                        { validator: (_, value) => value && value.toLowerCase() === initialEmail?.toLowerCase()
+                            ? Promise.reject(new Error('请填写与当前邮箱不同的地址')) : Promise.resolve() },
                     ]}
                 >
                     <Input
                         prefix={<MailOutlined className="text-slate-400" />}
-                        placeholder="请输入新的登录邮箱"
+                        placeholder="请输入邮箱地址"
+                        autoComplete="email"
                         size="large"
                         className="rounded-lg"
                     />
                 </Form.Item>
-                <Text type="secondary" className="text-xs block">
-                    提交后会先执行安全挑战，再向新邮箱发送验证码完成换绑。
-                </Text>
             </Form>
         </Modal>
     );
@@ -130,8 +115,9 @@ export default function ProfileSection() {
     const [avatarUploading, setAvatarUploading] = React.useState(false);
     const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
-    const { data: profileDataResponse, refetch } = useQuery({
-        queryKey: ['account-settings', 'profile'],
+    const [dirty, setDirty] = React.useState(false);
+    const { data: profileDataResponse, refetch, isLoading } = useQuery({
+        queryKey: ['account-settings', 'profile', authUser?.id],
         queryFn: () => getCurrentUserProfile(),
     });
 
@@ -141,25 +127,25 @@ export default function ProfileSection() {
     const profilePhone = profileData?.userPhone || profileData?.phone || '';
     const profileIntro = profileData?.userProfile ?? profileData?.profile ?? '';
 
+    const saved = React.useMemo(() => ({
+        nickName: profileData?.nickName ?? '',
+        userPhone: profilePhone,
+        userProfile: profileIntro,
+    }), [profileData?.nickName, profilePhone, profileIntro]);
+
     useEffect(() => {
-        if (profileData) {
-            form.setFieldsValue({
-                nickName: profileData.nickName,
-                userPhone: profilePhone,
-                userProfile: profileIntro,
-            });
-        }
-    }, [profileData, profilePhone, profileIntro, form]);
+        if (profileData && !dirty) form.setFieldsValue(saved);
+    }, [profileData, dirty, saved, form]);
 
     const updateProfileMutation = useMutation({
         mutationFn: (payload: UserSelfProfileUpdateRequest) => updateCurrentUserProfile(payload),
-        onSuccess: async () => {
+        onSuccess: async (_, values) => {
             message.success('个人资料已更新');
             await refetch();
-            await queryClient.invalidateQueries({ queryKey: ['auth', 'currentUser'] });
-            const values = form.getFieldsValue();
+            await queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
+            setDirty(false);
             setAuthUser({
-                ...authUser,
+                ...useAuthStore.getState().user,
                 nickname: values.nickName ?? authUser?.nickname,
             });
         },
@@ -177,7 +163,7 @@ export default function ProfileSection() {
             message.success('邮箱已更新');
             setEmailModalOpen(false);
             await refetch();
-            await queryClient.invalidateQueries({ queryKey: ['auth', 'currentUser'] });
+            await queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
         },
         onError: (error: Error) => {
             if (isChallengeRetryError(error, 'CHALLENGE_CANCELLED')) {
@@ -246,9 +232,9 @@ export default function ProfileSection() {
             const avatarUrl = avatarData?.userAvatar || avatarData?.avatar || profileData?.userAvatar;
             message.success('头像已更新');
             await refetch();
-            await queryClient.invalidateQueries({ queryKey: ['auth', 'currentUser'] });
+            await queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
             setAuthUser({
-                ...authUser,
+                ...useAuthStore.getState().user,
                 userAvatar: avatarUrl ?? authUser?.userAvatar,
                 avatar: avatarUrl ?? authUser?.avatar,
             });
@@ -259,182 +245,78 @@ export default function ProfileSection() {
         }
     };
 
-    const accountEnabled =
-        typeof profileData?.enabled === 'boolean' ? profileData.enabled : profileData?.status === 0;
-    const avatarSeed = profileData?.userAccount || authUser?.username || profileData?.nickName || authUser?.nickname;
+    if (isLoading) return <Skeleton active avatar />;
+    if (!profileData) return <LoadError name="个人资料" retry={refetch} />;
 
+    const enabled = profileData.enabled ?? (profileData.status == null ? undefined : profileData.status === 0);
+    const busy = avatarUploading || updateProfileMutation.isPending || updateEmailMutation.isPending;
     return (
-        <div className="animate-fade-in">
-            {/* 这是一个模仿 Prototype 样式的 Profile Header */}
-            <Card
-                variant="borderless"
-                className="shadow-sm rounded-xl overflow-hidden"
-                styles={{ body: { padding: '24px' } }}
-                style={{ marginBottom: 24 }}
-            >
-                <div className="flex flex-col sm:flex-row items-center gap-6">
-                    <div className="relative">
-                        <button
-                            type="button"
-                            className="relative group rounded-full focus:outline-none focus:ring-4 focus:ring-sky-100"
-                            onClick={() => avatarInputRef.current?.click()}
-                            aria-label="更换头像"
-                        >
-                            <PixelAvatar
-                                size={100}
-                                src={profileData?.userAvatar || authUser?.userAvatar || undefined}
-                                seed={avatarSeed}
-                                icon={<UserOutlined />}
-                                className="border-4 border-white shadow-md bg-indigo-50 text-indigo-500"
-                            />
-                            <div className="absolute inset-0 rounded-full bg-slate-950/0 group-hover:bg-slate-950/45 group-focus-visible:bg-slate-950/45 transition-colors flex items-center justify-center">
-                                <div className="opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity h-10 w-10 rounded-full bg-white/95 text-sky-600 shadow flex items-center justify-center">
-                                    <CameraOutlined />
-                                </div>
-                            </div>
-                            {avatarUploading ? (
-                                <div className="absolute inset-0 rounded-full bg-white/60 flex items-center justify-center text-xs text-slate-700">
-                                    上传中
-                                </div>
-                            ) : null}
-                        </button>
-                        <input
-                            ref={avatarInputRef}
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={handleAvatarFileChange}
-                        />
-                    </div>
-                    <div className="flex-1 text-center sm:text-left">
-                        <Title level={3} style={{ marginBottom: 4 }}>
-                            {profileData?.nickName || authUser?.nickname || 'User'}
-                        </Title>
-                        <Text type="secondary" className="block mb-2">
-                            账号: {profileData?.userAccount || authUser?.username}
-                        </Text>
-                        <div className="flex flex-wrap justify-center sm:justify-start gap-2">
-                            <Tag color={accountEnabled ? 'success' : 'error'}>
-                                {accountEnabled ? '账号正常' : '账号异常'}
-                            </Tag>
-                            <Tag color="blue">系统用户</Tag>
-                        </div>
-                    </div>
+        <>
+            <div className="settings-identity">
+                <PixelAvatar size={64} seed={profileAccount} icon={<UserOutlined />}
+                    src={profileData.userAvatar || profileData.avatar || authUser?.userAvatar} />
+                <div className="settings-label">
+                    <strong>{profileAccount}</strong>
+                    {enabled !== undefined && (
+                        <Badge status={enabled ? 'success' : 'error'} text={enabled ? '账号正常' : '账号已停用'} />
+                    )}
                 </div>
-            </Card>
-
-            <Card
-                title={<span className="font-semibold text-lg">基本信息</span>}
-                variant="borderless"
-                className="shadow-sm rounded-xl"
+                <Button icon={<CameraOutlined />} loading={avatarUploading} disabled={busy}
+                    onClick={() => avatarInputRef.current?.click()}>更换头像</Button>
+                <input type="file" hidden accept="image/*" ref={avatarInputRef} onChange={handleAvatarFileChange} />
+            </div>
+            <Form<UserSelfProfileUpdateRequest>
+                form={form}
+                layout="vertical"
+                requiredMark={false}
+                disabled={busy}
+                onValuesChange={(_, values) => setDirty(
+                    values.nickName !== saved.nickName || values.userPhone !== saved.userPhone ||
+                    values.userProfile !== saved.userProfile
+                )}
+                onFinish={(values) => {
+                    if (!dirty || busy) return;
+                    updateProfileMutation.mutate({
+                        nickName: values.nickName?.trim(),
+                        userProfile: values.userProfile,
+                        ...(values.userPhone !== profilePhone && { userPhone: values.userPhone }),
+                    });
+                }}
             >
-                <Form
-                    form={form}
-                    layout="vertical"
-                    onFinish={(values) => updateProfileMutation.mutate(values)}
-                    requiredMark={false}
-                >
-                    <Row gutter={[32, 20]}>
-                        <Col xs={24} md={12}>
-                            <Form.Item
-                                label="用户昵称"
-                                name="nickName"
-                                rules={[{ required: true, message: '请输入用户昵称' }]}
-                            >
-                                <Input
-                                    prefix={<UserOutlined className="text-slate-400" />}
-                                    placeholder="请输入用户昵称"
-                                    size="large"
-                                    className="rounded-lg"
-                                />
-                            </Form.Item>
-                        </Col>
-                        <Col xs={24} md={12}>
-                            <Form.Item label="登录账号">
-                                <Input
-                                    prefix={<IdcardOutlined className="text-slate-400" />}
-                                    value={profileAccount}
-                                    disabled
-                                    size="large"
-                                    className="rounded-lg bg-slate-50 text-slate-500"
-                                />
-                            </Form.Item>
-                        </Col>
-                        <Col xs={24} md={12}>
-                            <Form.Item label="电子邮箱">
-                                <div className="space-y-2">
-                                    <Input
-                                        prefix={<MailOutlined className="text-slate-400" />}
-                                        value={profileEmail}
-                                        disabled
-                                        size="large"
-                                        className="rounded-lg bg-slate-50 text-slate-500"
-                                    />
-                                    <div className="flex items-center justify-between gap-3">
-                                        <Text type="secondary" className="text-xs block">
-                                            修改邮箱需要完成安全挑战，并验证新邮箱验证码
-                                        </Text>
-                                        <Button
-                                            type="link"
-                                            className="px-0"
-                                            onClick={() => setEmailModalOpen(true)}
-                                        >
-                                            修改邮箱
-                                        </Button>
-                                    </div>
-                                </div>
-                            </Form.Item>
-                        </Col>
-                        <Col xs={24} md={12}>
-                            <Form.Item label="手机号码" name="userPhone">
-                                <Input
-                                    prefix={<PhoneOutlined className="text-slate-400" />}
-                                    placeholder="请输入手机号"
-                                    maxLength={20}
-                                    size="large"
-                                    className="rounded-lg"
-                                />
-                            </Form.Item>
-                            <Text type="secondary" className="text-xs -mt-3 mb-3 block">
-                                修改手机号需要先完成安全挑战
-                            </Text>
-                        </Col>
-                        <Col span={24}>
-                            <Form.Item label="个人简介" name="userProfile">
-                                <Input.TextArea
-                                    rows={4}
-                                    placeholder="介绍一下你自己..."
-                                    maxLength={300}
-                                    showCount
-                                    className="rounded-lg"
-                                />
-                            </Form.Item>
-                        </Col>
-                    </Row>
-
-                    <div className="flex justify-end pt-4 border-t border-slate-100 mt-4">
-                        <Button
-                            type="primary"
-                            htmlType="submit"
-                            size="large"
-                            loading={updateProfileMutation.isPending}
-                            className="px-8 rounded-lg font-medium"
-                        >
-                            保存更改
+                <div className="settings-fields">
+                    <Form.Item name="nickName" label="昵称" rules={[{ required: true, whitespace: true, message: '请输入昵称' }]}>
+                        <Input prefix={<UserOutlined />} autoComplete="nickname" placeholder="请输入昵称" />
+                    </Form.Item>
+                    <Form.Item name="userPhone" label="手机号码" validateTrigger="onBlur"
+                        rules={[{ validator: (_, value) => value === profilePhone || (!profilePhone && !value) || /^1[3-9]\d{9}$/.test(value)
+                            ? Promise.resolve() : Promise.reject(new Error('请输入 11 位手机号码')) }]}>
+                        <Input prefix={<PhoneOutlined />} inputMode="tel" autoComplete="tel" placeholder="请输入手机号码" />
+                    </Form.Item>
+                </div>
+                <Form.Item label="邮箱">
+                    <div className="settings-email">
+                        <MailOutlined />
+                        <span>{profileEmail || '未绑定'}</span>
+                        <Button type="link" onClick={() => setEmailModalOpen(true)}>
+                            {profileEmail ? '修改邮箱' : '绑定邮箱'}
                         </Button>
                     </div>
-                </Form>
-            </Card>
-
-            {emailModalOpen ? (
-                <EmailChangeModal
-                    open={emailModalOpen}
-                    initialEmail={profileEmail}
-                    loading={updateEmailMutation.isPending}
+                </Form.Item>
+                <Form.Item name="userProfile" label="个人简介">
+                    <Input.TextArea rows={3} maxLength={300} showCount placeholder="介绍一下自己" />
+                </Form.Item>
+                <div className="settings-save">
+                    {dirty && <Button onClick={() => { form.resetFields(); form.setFieldsValue(saved); setDirty(false); }}>撤销更改</Button>}
+                    <Button type="primary" htmlType="submit" disabled={!dirty || busy} loading={updateProfileMutation.isPending}>
+                        保存更改
+                    </Button>
+                </div>
+            </Form>
+            {emailModalOpen && (
+                <EmailChangeModal open initialEmail={profileEmail} loading={updateEmailMutation.isPending}
                     onCancel={() => setEmailModalOpen(false)}
-                    onSubmit={(values) => updateEmailMutation.mutate(values)}
-                />
-            ) : null}
-        </div>
+                    onSubmit={(values) => updateEmailMutation.mutate(values)} />
+            )}
+        </>
     );
 }

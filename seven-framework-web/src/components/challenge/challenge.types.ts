@@ -11,27 +11,7 @@ import type { ChallengeStep, ChallengeRequiredPayload } from '@/lib/http/types';
 
 export type { ChallengeStep, ChallengeRequiredPayload };
 
-export interface ChallengeFlowAdapter {
-  challenge: ChallengeRequiredPayload | null;
-  currentStep: ChallengeStep | null;
-  availableSteps: ChallengeStep[];
-  flowNonce?: string | null;
-  lastResponse?: {
-    message?: string;
-    remainingAttemptCount?: number;
-    cooldownSeconds?: number;
-    canSwitchMethod?: boolean;
-  } | null;
-  busy: boolean;
-  isActive: boolean;
-  switchStep: (stepIdentifier: string) => void;
-  refreshCurrentStep: () => Promise<unknown>;
-  submitCurrentStep: (params: {
-    payload: Record<string, unknown>;
-    stepIdentifier?: string;
-  }) => Promise<unknown>;
-  reset: () => void;
-}
+export type ChallengeFlowAdapter = ReturnType<typeof import('@/hooks/useMfaChallengeFlow').useMfaChallengeFlow>;
 
 export function resolveStepLabel(challengeType?: string): string {
   switch (challengeType) {
@@ -40,17 +20,17 @@ export function resolveStepLabel(challengeType?: string): string {
     case 'PASSWORD_VERIFICATION':
       return '登录密码';
     case 'TIME_BASED_ONE_TIME_PASSWORD':
-      return '身份验证器 OTP';
+      return '动态验证码';
     case 'EMAIL_ONE_TIME_PASSWORD':
       return '邮箱验证码';
     case 'WEBAUTHN_PASSKEY_ASSERTION':
-      return 'Passkey 验证';
+      return '通行密钥验证';
     case 'WEBAUTHN_PASSKEY_REGISTRATION':
-      return 'Passkey 绑定';
+      return '添加通行密钥';
     case 'RECOVERY_CODE_VERIFICATION':
       return '账号恢复码';
     default:
-      return challengeType || '未知方式';
+      return '身份验证';
   }
 }
 
@@ -58,7 +38,7 @@ function createStepIcon(Icon: typeof KeyOutlined) {
   return React.createElement(Icon, {
     style: {
       fontSize: 18,
-      color: '#0284c7',
+      color: 'inherit',
     },
   });
 }

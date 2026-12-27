@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Card, Table, Tag } from 'antd';
-import type { ColumnsType } from 'antd/es/table';
+import { useState } from 'react';
+import { Badge, Button, Empty, Pagination, Skeleton } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import { useAuthStore } from '@/store/auth';
+import { LoadError } from './SettingsRow';
 import { useQuery } from '@tanstack/react-query';
 import { getMyOperationLogPage } from '@/api/operationLogController';
 
@@ -12,8 +14,8 @@ interface OperationLogRow {
     operationTypeDesc?: string;
     operationTypeLabel?: string;
     operationDesc?: string;
-    requestMethod?: string;
-    requestUrl?: string;
+    browser?: string;
+    os?: string;
     requestIp?: string;
     status?: number;
     operationTime?: string;
@@ -36,8 +38,9 @@ function formatDateTime(raw?: string): string {
 export default function LogSection() {
     const [pagination, setPagination] = useState({ current: 1, pageSize: 10 });
 
-    const { data, isLoading } = useQuery({
-        queryKey: ['account-settings', 'my-logs', pagination.current, pagination.pageSize],
+    const userId = useAuthStore((s) => s.user?.id);
+    const { data, isLoading, isFetching, isError, refetch } = useQuery({
+        queryKey: ['account-settings', 'my-logs', userId, pagination.current, pagination.pageSize],
         queryFn: async (): Promise<OperationLogPageData> => {
             const response = await getMyOperationLogPage({
                 current: pagination.current,
@@ -51,60 +54,44 @@ export default function LogSection() {
         },
     });
 
-    const columns: ColumnsType<OperationLogRow> = [
-        {
-            title: '操作时间',
-            dataIndex: 'operationTime',
-            key: 'operationTime',
-            width: '32%',
-            render: (_, record) => formatDateTime(record.operationTime || record.createTime),
-        },
-        {
-            title: '操作类型',
-            dataIndex: 'operationType',
-            key: 'operationType',
-            width: '28%',
-            render: (_, record) => <Tag>{record.operationTypeLabel || record.operationTypeDesc || record.operationType || '未知操作'}</Tag>,
-        },
-        {
-            title: 'IP 地址',
-            dataIndex: 'requestIp',
-            key: 'requestIp',
-            width: '25%',
-        },
-        {
-            title: '状态',
-            dataIndex: 'status',
-            key: 'status',
-            width: '15%',
-            render: (val) => (
-                <Tag color={val === 1 ? 'success' : 'error'}>
-                    {val === 1 ? '成功' : '失败'}
-                </Tag>
-            ),
-        },
-    ];
+    if (isLoading) return <Skeleton active />;
+    if (isError || !data) return <LoadError name="操作日志" retry={refetch} />;
 
     return (
-        <Card
-            variant="borderless"
-            className="shadow-sm rounded-xl overflow-hidden"
-            title="我的操作日志"
-        >
-            <Table<OperationLogRow>
-                rowKey="id"
-                columns={columns}
-                dataSource={data?.records || []}
-                loading={isLoading}
-                tableLayout="fixed"
-                pagination={{
-                    current: pagination.current,
-                    pageSize: pagination.pageSize,
-                    total: data?.total || 0,
-                    showSizeChanger: true,
-                    onChange: (current, pageSize) => setPagination({ current, pageSize }),
-                }}
-            />
-        </Card>
+        <>
+            <div className="settings-log-tools">
+                <span>共 {data.total} 条记录</span>
+                <Button icon={<ReloadOutlined />} onClick={() => refetch()} loading={isFetching}>刷新</Button>
+            </div>
+            {!data.records.length && <Empty description="暂无操作记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+            <ul className="settings-logs">
+                {data.records.map((record) => (
+                    <li key={record.id}>
+                        <div className="settings-label">
+                            <strong>{record.operationDesc || record.operationTypeLabel || record.operationTypeDesc || '其他操作'}</strong>
+                            <div>{formatDateTime(record.operationTime || record.createTime)}</div>
+                        </div>
+                        <div className="settings-origin">
+                            {[record.browser, record.os, record.requestIp].filter(Boolean).join(' · ')}
+                        </div>
+                        <Badge status={record.status === 1 ? 'success' : 'error'}
+                            text={record.status === 1 ? '成功' : '失败'} />
+                    </li>
+                ))}
+            </ul>
+            {data.total > 0 && (
+                <Pagination
+                    size="small"
+                    align="end"
+                    current={pagination.current}
+                    pageSize={pagination.pageSize}
+                    total={data.total}
+                    showSizeChanger={data.total > 10}
+                    onChange={(current, pageSize) => setPagination({
+                        current: pageSize === pagination.pageSize ? current : 1, pageSize,
+                    })}
+                />
+            )}
+        </>
     );
 }

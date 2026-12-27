@@ -408,12 +408,12 @@ func (f *fakeWebAuthnSubjectStore) ConsumeRecoveryCode(context.Context, *domain.
 	return false, nil
 }
 
-func (f *fakeWebAuthnSubjectStore) CompleteTotpBinding(context.Context, *domain.ChallengeSession, string, time.Time, int) error {
-	return nil
+func (f *fakeWebAuthnSubjectStore) CompleteTotpBinding(context.Context, *domain.ChallengeSession, string, time.Time, int) ([]string, error) {
+	return nil, nil
 }
 
-func (f *fakeWebAuthnSubjectStore) CompletePasskeyBinding(context.Context, *domain.ChallengeSession, domain.PasskeyRegistration, bool, time.Time, int) error {
-	return nil
+func (f *fakeWebAuthnSubjectStore) CompletePasskeyBinding(context.Context, *domain.ChallengeSession, domain.PasskeyRegistration, bool, time.Time, int) ([]string, error) {
+	return nil, nil
 }
 
 func (f *fakeWebAuthnSubjectStore) ResolveAccountName(context.Context, *domain.ChallengeSession) (string, error) {

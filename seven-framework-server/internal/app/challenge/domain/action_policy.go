@@ -204,3 +204,11 @@ var challengeActionPolicies = map[BusinessAction]ChallengeActionPolicy{
 	BusinessActionPlatformSourceRulesReplace:        privilegedMutationPolicy(BusinessActionPlatformSourceRulesReplace),
 	BusinessActionPlatformDefaultRolesReplace:       privilegedMutationPolicy(BusinessActionPlatformDefaultRolesReplace),
 }
+
+// CanEnrollForOperation only offers enrollment for bound operations that allow
+// either device factor. A mandatory existing factor cannot be substituted.
+func (p ChallengeActionPolicy) CanEnrollForOperation() bool {
+	return p.RequiresOperationBinding() &&
+		p.ProofMethodsSatisfied([]string{string(ChallengeTypeTimeBasedOneTimePassword)}) &&
+		p.ProofMethodsSatisfied([]string{string(ChallengeTypeWebAuthnPasskeyAssertion)})
+}

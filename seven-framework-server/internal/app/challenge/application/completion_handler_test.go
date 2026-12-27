@@ -187,17 +187,17 @@ func (f *fakeCompletionStore) UpdatePasskeyUsage(ctx context.Context, credential
 func (f *fakeCompletionStore) ConsumeRecoveryCode(ctx context.Context, session *domain.ChallengeSession, recoveryCode string, usedAt time.Time) (bool, error) {
 	return false, nil
 }
-func (f *fakeCompletionStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) error {
+func (f *fakeCompletionStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	f.plainSecret = plainSecret
 	f.totpCalls++
 	f.batchSize = recoveryBatchSize
-	return nil
+	return nil, nil
 }
-func (f *fakeCompletionStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) error {
+func (f *fakeCompletionStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	f.passkey = registration
 	f.disableExisting = disableExisting
 	f.batchSize = recoveryBatchSize
-	return nil
+	return nil, nil
 }
 func (f *fakeCompletionStore) ResolveAccountName(ctx context.Context, session *domain.ChallengeSession) (string, error) {
 	return "alice", nil

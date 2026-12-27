@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import { App } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
+import EnrollmentPrompt from '@/components/challenge/EnrollmentPrompt';
 import GlobalChallengeModal from '@/components/challenge/GlobalChallengeModal';
 import {
   clearChallengeQueue,
@@ -44,6 +46,8 @@ function createChallengeRetryError(
 
 export default function GlobalChallengeProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
+  const { message } = App.useApp();
+  const userId = useAuthStore((state) => state.user?.id);
   const currentUserAccount = useAuthStore((state) => state.user?.username);
   const pendingPresenterRef = useRef<ChallengePresenterPending | null>(null);
 
@@ -62,17 +66,15 @@ export default function GlobalChallengeProvider({ children }: { children: React.
           pending.reject(
             createChallengeRetryError(
               'CHALLENGE_RETRY_EXHAUSTED',
-              '挑战通过后未返回重试凭证，请重新发起挑战',
+              '验证未完成，请重新操作',
             ),
           );
         }
+      } else {
+        message.success('验证成功');
       }
 
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['account-settings'] }),
-        queryClient.invalidateQueries({ queryKey: ['account-settings', 'mfa-status'] }),
-        queryClient.invalidateQueries({ queryKey: ['account-settings', 'passkeys'] }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: ['account-settings'] });
     },
   });
 
@@ -83,7 +85,7 @@ export default function GlobalChallengeProvider({ children }: { children: React.
     if (!pending) {
       return;
     }
-    pending.reject(createChallengeRetryError('CHALLENGE_CANCELLED', '挑战已取消'));
+    pending.reject(createChallengeRetryError('CHALLENGE_CANCELLED', '验证已取消'));
   }, [challengeFlow]);
 
   const startChallenge = useCallback(
@@ -93,7 +95,7 @@ export default function GlobalChallengeProvider({ children }: { children: React.
     [challengeFlow],
   );
 
-  const openWithPayload = challengeFlow.openWithPayload;
+  const { openWithPayload, reset } = challengeFlow;
 
   useEffect(() => {
     const unregister = registerChallengePresenter((payload: ChallengeRequiredPayload) => {
@@ -114,6 +116,7 @@ export default function GlobalChallengeProvider({ children }: { children: React.
 
     return () => {
       unregister();
+      reset();
       clearChallengeQueue();
       const pending = pendingPresenterRef.current;
       pendingPresenterRef.current = null;
@@ -121,7 +124,7 @@ export default function GlobalChallengeProvider({ children }: { children: React.
         pending.reject(createChallengeRetryError('CHALLENGE_CANCELLED', '挑战展示器已关闭'));
       }
     };
-  }, [openWithPayload]);
+  }, [openWithPayload, reset, userId]);
 
   const value = useMemo<GlobalChallengeContextValue>(() => {
     return {
@@ -134,6 +137,7 @@ export default function GlobalChallengeProvider({ children }: { children: React.
   return (
     <GlobalChallengeContext.Provider value={value}>
       {children}
+      <EnrollmentPrompt key={userId} />
       <GlobalChallengeModal
         challengeFlow={challengeFlow}
         currentUserAccount={currentUserAccount}

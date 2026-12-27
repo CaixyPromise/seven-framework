@@ -13,14 +13,14 @@ type UserCredentialFacade interface {
 	FindActiveTotpByUserID(ctx context.Context, userID int64) (*TotpCredential, error)
 	FindActiveTotpSecretByUserID(ctx context.Context, userID int64) (*TotpSecret, error)
 	UpsertTotpCredential(ctx context.Context, command UpsertTotpCredentialCommand) error
-	CompleteTotpBinding(ctx context.Context, command CompleteTotpBindingCommand) error
+	CompleteTotpBinding(ctx context.Context, command CompleteTotpBindingCommand) ([]string, error)
 	DisableTotpCredential(ctx context.Context, userID int64) (bool, error)
 	MarkTotpUsed(ctx context.Context, userID int64, usedAt time.Time) error
 
 	ListActivePasskeys(ctx context.Context, userID int64) ([]PasskeyCredential, error)
 	FindActivePasskeyByCredentialKey(ctx context.Context, credentialKey string) (*PasskeyCredential, error)
 	SavePasskeyCredential(ctx context.Context, command SavePasskeyCredentialCommand) error
-	CompletePasskeyBinding(ctx context.Context, command CompletePasskeyBindingCommand) error
+	CompletePasskeyBinding(ctx context.Context, command CompletePasskeyBindingCommand) ([]string, error)
 	DisablePasskeyCredential(ctx context.Context, userID int64, credentialKey string) (bool, error)
 	UpdatePasskeyUsage(ctx context.Context, credentialKey string, signCount int64, usedAt time.Time) error
 

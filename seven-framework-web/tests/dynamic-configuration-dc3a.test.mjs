@@ -96,8 +96,10 @@ test('connected layout consumers apply title short title and finite theme tokens
   const layout = read('src/components/layout/index.tsx');
   assert.match(layout, /SEVEN_FRONTEND_METADATA\.title/);
   assert.match(layout, /SEVEN_FRONTEND_METADATA\.shortTitle/);
-  assert.match(layout, /SEVEN_FRONTEND_METADATA\.themePrimaryColor/);
-  assert.match(layout, /THEME_PRESET_COLORS/);
+  const brand = read('src/hooks/useBrandColor.ts');
+  assert.match(layout, /const primaryColor = useBrandColor\(\)/);
+  assert.match(brand, /SEVEN_FRONTEND_METADATA\.themePrimaryColor/);
+  assert.match(brand, /THEME_PRESET_COLORS/);
   assert.match(layout, /<ConfigProvider theme=\{\{ token: \{ colorPrimary: primaryColor \} \}\}>/);
   assert.match(layout, /menuHeaderRender=/);
   assert.match(layout, /collapsed \?/);

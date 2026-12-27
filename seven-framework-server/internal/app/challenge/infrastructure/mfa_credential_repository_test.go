@@ -106,7 +106,7 @@ func TestMfaCredentialStoreCompleteTotpBindingSetsVerifiedAt(t *testing.T) {
 		},
 	}))
 	now := time.Now()
-	if err := store.CompleteTotpBinding(context.Background(), &domain.ChallengeSession{SubjectIdentifier: "login:alice"}, "JBSWY3DPEHPK3PXP", now, 8); err != nil {
+	if _, err := store.CompleteTotpBinding(context.Background(), &domain.ChallengeSession{SubjectIdentifier: "login:alice"}, "JBSWY3DPEHPK3PXP", now, 8); err != nil {
 		t.Fatalf("complete totp binding: %v", err)
 	}
 	if facade.completeTotp == nil || facade.completeTotp.UserID != 1001 || facade.completeTotp.RecoveryBatchSize != 8 {
@@ -144,10 +144,10 @@ func (f *fakeCredentialFacade) FindActiveTotpSecretByUserID(ctx context.Context,
 func (f *fakeCredentialFacade) UpsertTotpCredential(ctx context.Context, command credentialfacade.UpsertTotpCredentialCommand) error {
 	return nil
 }
-func (f *fakeCredentialFacade) CompleteTotpBinding(ctx context.Context, command credentialfacade.CompleteTotpBindingCommand) error {
+func (f *fakeCredentialFacade) CompleteTotpBinding(ctx context.Context, command credentialfacade.CompleteTotpBindingCommand) ([]string, error) {
 	copied := command
 	f.completeTotp = &copied
-	return nil
+	return nil, nil
 }
 func (f *fakeCredentialFacade) DisableTotpCredential(ctx context.Context, userID int64) (bool, error) {
 	return false, nil
@@ -164,8 +164,8 @@ func (f *fakeCredentialFacade) FindActivePasskeyByCredentialKey(ctx context.Cont
 func (f *fakeCredentialFacade) SavePasskeyCredential(ctx context.Context, command credentialfacade.SavePasskeyCredentialCommand) error {
 	return nil
 }
-func (f *fakeCredentialFacade) CompletePasskeyBinding(ctx context.Context, command credentialfacade.CompletePasskeyBindingCommand) error {
-	return nil
+func (f *fakeCredentialFacade) CompletePasskeyBinding(ctx context.Context, command credentialfacade.CompletePasskeyBindingCommand) ([]string, error) {
+	return nil, nil
 }
 func (f *fakeCredentialFacade) DisablePasskeyCredential(ctx context.Context, userID int64, credentialKey string) (bool, error) {
 	return false, nil

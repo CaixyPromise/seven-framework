@@ -68,14 +68,15 @@ type RespondChallengeRequest struct {
 }
 
 type RespondChallengeResponse struct {
-	ChallengeState            string `json:"challengeState"`
-	ProofToken                string `json:"proofToken,omitempty"`
-	NextStepIdentifier        string `json:"nextStepIdentifier,omitempty"`
-	RemainingAttemptCount     int    `json:"remainingAttemptCount"`
-	CooldownSeconds           int    `json:"cooldownSeconds"`
-	CanSwitchMethod           bool   `json:"canSwitchMethod"`
-	RecommendedStepIdentifier string `json:"recommendedStepIdentifier,omitempty"`
-	FailureReason             string `json:"-"`
+	RecoveryCodes             []string `json:"recoveryCodes,omitempty"`
+	ChallengeState            string   `json:"challengeState"`
+	ProofToken                string   `json:"proofToken,omitempty"`
+	NextStepIdentifier        string   `json:"nextStepIdentifier,omitempty"`
+	RemainingAttemptCount     int      `json:"remainingAttemptCount"`
+	CooldownSeconds           int      `json:"cooldownSeconds"`
+	CanSwitchMethod           bool     `json:"canSwitchMethod"`
+	RecommendedStepIdentifier string   `json:"recommendedStepIdentifier,omitempty"`
+	FailureReason             string   `json:"-"`
 }
 
 type RefreshChallengeRequest struct {

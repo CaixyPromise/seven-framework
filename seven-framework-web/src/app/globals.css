@@ -56,18 +56,23 @@
     justify-content: center;
   }
 
-  .challenge-otp-input {
-    display: inline-flex;
-    justify-content: center;
+  .challenge-otp-input.ant-otp {
+    width: min(100%, 360px);
+    gap: clamp(4px, 1.5vw, 10px);
   }
 
-  .challenge-otp-input input {
-    width: 52px !important;
-    height: 52px !important;
-    min-width: 52px !important;
-    text-align: center !important;
-    padding-inline: 0 !important;
-    line-height: 52px !important;
+  .challenge-otp-input .ant-otp-input-wrapper {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .challenge-otp-input.ant-otp .ant-input {
+    width: 100%;
+    min-width: 0;
+    height: 48px;
+    padding-inline: 0;
+    text-align: center;
+    font-size: 22px;
   }
 
   .ant-table-wrapper .ant-table-container,

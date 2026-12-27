@@ -86,6 +86,7 @@ type PasskeyVerifyRequest struct {
 	CredentialIdentifier string          `json:"credentialIdentifier" validate:"required"`
 	ClientDataJSON       string          `json:"clientDataJSON" validate:"required"`
 	AuthenticatorData    string          `json:"authenticatorData" validate:"required"`
+	UserHandle           string          `json:"userHandle,omitempty"`
 	Signature            string          `json:"signature" validate:"required"`
 	RequestContext       *RequestContext `json:"requestContext,omitempty"`
 }

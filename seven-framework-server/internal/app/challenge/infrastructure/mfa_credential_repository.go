@@ -156,10 +156,10 @@ func (r *MfaCredentialStore) CountAvailableRecoveryCodes(ctx context.Context, se
 	return r.credentials.CountAvailableRecoveryCodes(ctx, subject.UserID)
 }
 
-func (r *MfaCredentialStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) error {
+func (r *MfaCredentialStore) CompleteTotpBinding(ctx context.Context, session *domain.ChallengeSession, plainSecret string, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	subject, err := r.resolveRequiredSubject(ctx, session)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return r.credentials.CompleteTotpBinding(ctx, credentialfacade.CompleteTotpBindingCommand{
 		UserID:            subject.UserID,
@@ -169,10 +169,10 @@ func (r *MfaCredentialStore) CompleteTotpBinding(ctx context.Context, session *d
 	})
 }
 
-func (r *MfaCredentialStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) error {
+func (r *MfaCredentialStore) CompletePasskeyBinding(ctx context.Context, session *domain.ChallengeSession, registration domain.PasskeyRegistration, disableExisting bool, verifiedAt time.Time, recoveryBatchSize int) ([]string, error) {
 	subject, err := r.resolveRequiredSubject(ctx, session)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return r.credentials.CompletePasskeyBinding(ctx, credentialfacade.CompletePasskeyBindingCommand{
 		UserID:            subject.UserID,

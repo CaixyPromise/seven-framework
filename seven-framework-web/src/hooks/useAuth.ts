@@ -62,7 +62,7 @@ export function useCurrentUser(enabled = true) {
   return query;
 }
 
-export function useLogoutMutation() {
+export function useLogoutMutation({ alreadyRevoked = false } = {}) {
   const queryClient = useQueryClient();
   const clearSession = useAuthStore((state) => state.clearSession);
 
@@ -72,7 +72,8 @@ export function useLogoutMutation() {
       let remoteSuccess = true;
       try {
         const { accessToken } = useAuthStore.getState();
-        await ssoLogout(accessToken);
+        // Password changes revoke all sessions in the update transaction.
+        if (!alreadyRevoked) await ssoLogout(accessToken);
       } catch (error) {
         remoteSuccess = false;
         console.warn('Remote logout failed, local session has been cleared.', error);

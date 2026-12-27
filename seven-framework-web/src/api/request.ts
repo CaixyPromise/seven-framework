@@ -4,11 +4,12 @@ import { buildLoginRedirectUrl } from '@/lib/auth/navigation';
 import { useAuthStore } from '@/store/auth';
 import { getOrCreateDeviceId } from '@/lib/auth/device';
 import { readAuthModeHint } from '@/lib/auth/session-hint';
-import { buildAuthorizationHeader, shouldRefreshAccessToken } from '@/lib/auth/token';
+import { buildAuthorizationHeader, parseJwtPayload, shouldRefreshAccessToken } from '@/lib/auth/token';
 import {
   buildRequestFingerprint,
   isChallengeRetryError,
   resolveWithChallenge,
+  waitForEnrollment,
 } from '@/lib/http/challenge-orchestrator';
 import { createApiError } from '@/lib/http/error-semantics';
 import type {
@@ -34,6 +35,8 @@ type RetryRequestConfig = AxiosRequestConfig & {
   _authRetry?: boolean;
   _skipAuthRefresh?: boolean;
   _challengeRetry?: boolean;
+  _enrollmentRetry?: boolean;
+  _requestUser?: string;
   _challengeFingerprint?: string;
   skipGlobalChallenge?: boolean;
   skipAuthRefresh?: boolean;
@@ -128,6 +131,13 @@ function applyRefreshedAccessToken(data: RefreshResponse | undefined) {
   if (!data?.accessToken) {
     throw new Error('无法刷新登录状态');
   }
+  // A suspended tab may miss the login event while another tab changes the shared cookie.
+  const previous = useAuthStore.getState().accessToken;
+  if (previous && parseJwtPayload(previous)?.sub !== parseJwtPayload(data.accessToken)?.sub) {
+    useAuthStore.getState().clearTabSession();
+    window.location.replace('/');
+    throw new Error('账号已切换，请重新操作');
+  }
   useAuthStore.getState().applyAccessToken(data);
 }
 
@@ -170,7 +180,7 @@ const refreshClient = axios.create({
 
 let refreshPromise: Promise<void> | null = null;
 
-async function refreshAccessTokenViaSso(clientId: string) {
+async function refreshAccessTokenViaSso(clientId: string, initialToken: string | null) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const body = new URLSearchParams();
@@ -187,6 +197,9 @@ async function refreshAccessTokenViaSso(clientId: string) {
           skipAuthRefresh: true,
         } as AxiosRequestConfig,
       );
+      if (initialToken !== useAuthStore.getState().accessToken) {
+        throw new Error('登录状态已变化，请重新操作');
+      }
       applyRefreshedAccessToken(normalizeOidcRefreshPayload(data));
       return;
     } catch (error) {
@@ -204,15 +217,27 @@ export async function refreshAccessToken() {
     return refreshPromise;
   }
 
+  const initialToken = useAuthStore.getState().accessToken;
   refreshPromise = getSsoRuntimeConfig()
     .then(async (runtimeConfig) => {
       if (!runtimeConfig.enabled || !runtimeConfig.frontendPrimaryEnabled) {
         throw new Error('登录服务未启用');
       }
-      await refreshAccessTokenViaSso(runtimeConfig.defaultFirstPartyClientId || 'authorization-console');
+      // Refresh rotates a shared cookie. Serialize tabs as well as requests in this tab.
+      const refresh = async () => {
+        if (initialToken !== useAuthStore.getState().accessToken) {
+          throw new Error('登录状态已变化，请重新操作');
+        }
+        await refreshAccessTokenViaSso(runtimeConfig.defaultFirstPartyClientId || 'authorization-console', initialToken);
+      };
+      if (navigator.locks) {
+        await navigator.locks.request('seven-auth-refresh', refresh);
+      } else {
+        await refresh();
+      }
     })
     .catch((error) => {
-      clearSession();
+      if (initialToken === useAuthStore.getState().accessToken) clearSession();
       throw error;
     })
     .finally(() => {
@@ -227,6 +252,7 @@ apiClient.interceptors.request.use(async (config) => {
   const requestUrl = requestConfig.url;
   const skipAuthRefresh = requestConfig.skipAuthRefresh || requestConfig._skipAuthRefresh;
   const authState = useAuthStore.getState();
+  if (authState.user?.id != null) requestConfig._requestUser ??= String(authState.user.id);
 
   if (!skipAuthRefresh && !isRefreshRequest(requestUrl)) {
     const shouldRefresh =
@@ -234,6 +260,11 @@ apiClient.interceptors.request.use(async (config) => {
     if (shouldRefresh) {
       await refreshAccessToken();
     }
+  }
+
+  if ((requestConfig._enrollmentRetry || requestConfig._challengeRetry || requestConfig._requestUser) &&
+      requestConfig._requestUser !== useAuthStore.getState().user?.id?.toString()) {
+    throw new Error('账号已切换，请重新操作');
   }
 
   if (!config.headers) {
@@ -314,6 +345,16 @@ apiClient.interceptors.response.use(
       throw createApiError(payload, '请先登录');
     }
 
+    const original = response.config as RetryRequestConfig;
+    if (code === 50001 && (payload.data as { enrollmentRequired?: boolean })?.enrollmentRequired
+        && !original.skipGlobalChallenge && !original._challengeRetry && !original._enrollmentRetry
+        && original._requestUser && original._requestUser === useAuthStore.getState().user?.id?.toString()) {
+      await waitForEnrollment();
+      // The server must issue and verify a fresh challenge for this exact request.
+      const retry: RetryRequestConfig = { ...original, _enrollmentRetry: true };
+      return apiClient.request(retry);
+    }
+
     if (code === 40120) {
       const originalConfig = (response.config || {}) as RetryRequestConfig;
       const challengePayload = readChallengePayload(payload);
@@ -325,6 +366,9 @@ apiClient.interceptors.response.use(
         throw createApiError(payload, '需要完成挑战验证');
       }
 
+      if (originalConfig._requestUser !== useAuthStore.getState().user?.id?.toString()) {
+        throw new Error('账号已切换，请重新操作');
+      }
       const fingerprint =
         originalConfig._challengeFingerprint ||
         buildRequestFingerprint({

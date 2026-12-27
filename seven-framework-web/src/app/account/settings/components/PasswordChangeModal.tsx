@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import { isChallengeRetryError } from '@/lib/http/challenge-orchestrator';
 import { Form, Input, message, Modal } from 'antd';
 import { useMutation } from '@tanstack/react-query';
 import {
@@ -11,7 +11,7 @@ import {
 interface PasswordChangeModalProps {
     open: boolean;
     onCancel: () => void;
-    onSuccess: () => void;
+    onSuccess: () => Promise<void>;
 }
 
 export default function PasswordChangeModal({
@@ -22,41 +22,43 @@ export default function PasswordChangeModal({
     const [form] = Form.useForm<UserSelfPasswordChangeRequest>();
 
     const changePasswordMutation = useMutation({
+        gcTime: 0,
         mutationFn: (payload: UserSelfPasswordChangeRequest) => changeCurrentUserPassword(payload),
-        onSuccess: () => {
-            message.success('密码修改成功，请重新登录');
+        onSuccess: async () => {
+            message.success('密码已更新，请重新登录');
             form.resetFields();
-            onSuccess();
+            await onSuccess();
         },
         onError: (error: Error) => {
-            message.error(error.message || '密码修改失败');
+            if (isChallengeRetryError(error, 'CHALLENGE_CANCELLED')) return;
+            if (error.message === '当前密码错误') {
+                form.setFields([{ name: 'oldPassword', errors: ['当前密码不正确'] }]);
+                return;
+            }
+            message.error('密码修改失败，请重试');
         },
     });
-
-    const handleOk = () => {
-        form.validateFields().then((values) => {
-            changePasswordMutation.mutate(values);
-        });
-    };
 
     return (
         <Modal
             title="修改登录密码"
             open={open}
-            onOk={handleOk}
+            onOk={() => form.submit()}
             onCancel={() => {
-                form.resetFields();
-                onCancel();
+                if (!changePasswordMutation.isPending) onCancel();
             }}
             confirmLoading={changePasswordMutation.isPending}
-            okText="确认修改"
+            okText="修改并重新登录"
             cancelText="取消"
             destroyOnHidden
-            forceRender
         >
+            <p style={{ marginBlock: 16 }}>修改后，所有设备都需要重新登录。</p>
             <Form
                 form={form}
                 layout="vertical"
+                requiredMark={false}
+                disabled={changePasswordMutation.isPending}
+                onFinish={(values) => changePasswordMutation.mutate(values)}
                 preserve={false}
             >
                 <Form.Item
@@ -69,9 +71,16 @@ export default function PasswordChangeModal({
                 <Form.Item
                     label="新密码"
                     name="newPassword"
+                    extra="8–20 位，包含大小写字母和数字"
+                    validateTrigger="onBlur"
                     rules={[
                         { required: true, message: '请输入新密码' },
-                        { min: 6, message: '密码长度至少为6位' },
+                        { validator: (_, value: string) => {
+                            const text = value?.trim() ?? '';
+                            const length = new TextEncoder().encode(text).length;
+                            return !value || (length >= 8 && length <= 20 && /[A-Z]/.test(text) && /[a-z]/.test(text) && /[0-9]/.test(text))
+                                ? Promise.resolve() : Promise.reject(new Error('密码格式不符'));
+                        } },
                     ]}
                 >
                     <Input.Password placeholder="请输入新密码" autoComplete="new-password" />

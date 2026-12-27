@@ -80,7 +80,6 @@ interface PasswordlessAction {
   key: string;
   label: string;
   icon: React.ReactNode;
-  className?: string;
   loading?: boolean;
   disabled?: boolean;
   onClick: () => void;
@@ -133,7 +132,6 @@ export default function PasswordPanel(props: PasswordPanelProps) {
         key: 'loading',
         label: '正在加载登录方式',
         icon: <LoadingOutlined />,
-        className: 'login-secondary-button-muted',
         loading: true,
         disabled: true,
         onClick: () => {},
@@ -147,7 +145,6 @@ export default function PasswordPanel(props: PasswordPanelProps) {
       key: `${method.providerCode}-${method.sortOrder}`,
       label: method.displayName,
       icon: renderExternalLoginIcon(method.providerCode),
-      className: 'login-secondary-button-muted',
       onClick: () => {
         void onExternalLogin(method);
       },
@@ -160,14 +157,6 @@ export default function PasswordPanel(props: PasswordPanelProps) {
   const overflowPasswordlessActions = passwordlessActions.length > 4
     ? passwordlessActions.slice(3)
     : [];
-  const visiblePasswordlessCount = visiblePasswordlessActions.length
-    + (overflowPasswordlessActions.length > 0 ? 1 : 0);
-  const compactPasswordless = visiblePasswordlessCount >= 3;
-  const passwordlessGridClassName = [
-    'login-secondary-grid',
-    `login-secondary-grid-count-${Math.min(visiblePasswordlessCount, 4)}`,
-    compactPasswordless ? 'login-secondary-grid-compact' : '',
-  ].filter(Boolean).join(' ');
   const overflowMenuItems: MenuProps['items'] = overflowPasswordlessActions.map((action) => ({
     key: action.key,
     icon: action.icon,
@@ -206,32 +195,36 @@ export default function PasswordPanel(props: PasswordPanelProps) {
       }}
       className="login-password-form"
     >
-      <Form.Item
-        name="userAccount"
-        className="login-no-margin"
-        rules={[
-          { required: true, message: '请输入账号' },
-          { min: 3, message: '账号长度至少 3 位' },
-        ]}
-      >
-        <Input
-          size="large"
-          className="login-affix-input"
-          prefix={<UserOutlined />}
-          suffix={checkingPasswordState ? <LoadingOutlined /> : null}
-          placeholder="管理员账号"
-          autoComplete="username"
-          autoCapitalize="none"
-          autoCorrect="off"
-          onBlur={(event) => {
-            void onAccountBlur(event.target.value);
-          }}
-        />
-      </Form.Item>
+      {(passwordLoginEnabled || passkeyLoginEnabled) && (
+        <Form.Item
+          name="userAccount"
+          label="账号"
+          className="login-no-margin"
+          rules={[
+            { required: true, message: '请输入账号' },
+            { min: 3, message: '账号长度至少 3 位' },
+          ]}
+        >
+          <Input
+            size="large"
+            className="login-affix-input"
+            prefix={<UserOutlined />}
+            suffix={checkingPasswordState ? <LoadingOutlined /> : null}
+            placeholder="请输入账号"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            onBlur={(event) => {
+              void onAccountBlur(event.target.value);
+            }}
+          />
+        </Form.Item>
+      )}
 
       {passwordLoginEnabled ? (
         <Form.Item
           name="password"
+          label="密码"
           className="login-no-margin"
           rules={[
             { required: true, message: '请输入密码' },
@@ -242,7 +235,7 @@ export default function PasswordPanel(props: PasswordPanelProps) {
             size="large"
             className="login-affix-input"
             prefix={<LockOutlined />}
-            placeholder="登录密码"
+            placeholder="请输入密码"
             autoComplete="current-password"
           />
         </Form.Item>
@@ -259,6 +252,7 @@ export default function PasswordPanel(props: PasswordPanelProps) {
               size="large"
               className="login-affix-input"
               prefix={<SafetyCertificateOutlined />}
+              aria-label="图形验证码"
               placeholder="请输入验证码"
               autoComplete="off"
             />
@@ -300,7 +294,7 @@ export default function PasswordPanel(props: PasswordPanelProps) {
               onRememberSessionChange(event.target.checked);
             }}
           >
-            保持登录 (SSO)
+            保持登录
           </Checkbox>
         </div>
       ) : null}
@@ -312,8 +306,41 @@ export default function PasswordPanel(props: PasswordPanelProps) {
           loading={submittingPassword}
           className="login-primary-button"
         >
-          安全登录
+          登录
         </Button>
+      ) : null}
+
+      {passwordlessActions.length > 0 ? (
+        <div className="login-secondary-section">
+          {passwordLoginEnabled && <div className="login-divider">其他登录方式</div>}
+          <div className="login-secondary-grid">
+            {visiblePasswordlessActions.map((action) => (
+              <Button
+                key={action.key}
+                size="large"
+                className="login-secondary-button"
+                icon={action.icon}
+                loading={action.loading}
+                disabled={action.disabled}
+                title={action.label}
+                onClick={action.onClick}
+              >
+                {action.label}
+              </Button>
+            ))}
+            {overflowPasswordlessActions.length > 0 ? (
+              <Dropdown menu={{ items: overflowMenuItems }} trigger={['click']} placement="bottomRight">
+                <Button
+                  size="large"
+                  className="login-secondary-button"
+                  icon={<MoreOutlined />}
+                  aria-label="更多登录方式"
+                  title="更多登录方式"
+                />
+              </Dropdown>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       {registerEnabled ? (
@@ -329,39 +356,6 @@ export default function PasswordPanel(props: PasswordPanelProps) {
           >
             创建账号
           </Button>
-        </div>
-      ) : null}
-
-      {passwordlessActions.length > 0 ? (
-        <div className="login-secondary-section">
-          <div className={passwordlessGridClassName}>
-            {visiblePasswordlessActions.map((action) => (
-              <Button
-                key={action.key}
-                size="large"
-                className={`login-secondary-button ${action.className ?? ''}`}
-                icon={action.icon}
-                loading={action.loading}
-                disabled={action.disabled}
-                aria-label={compactPasswordless ? action.label : undefined}
-                title={compactPasswordless ? action.label : undefined}
-                onClick={action.onClick}
-              >
-                {compactPasswordless ? null : action.label}
-              </Button>
-            ))}
-            {overflowPasswordlessActions.length > 0 ? (
-              <Dropdown menu={{ items: overflowMenuItems }} trigger={['click']} placement="bottomRight">
-                <Button
-                  size="large"
-                  className="login-secondary-button login-secondary-button-muted"
-                  icon={<MoreOutlined />}
-                  aria-label="更多登录方式"
-                  title="更多登录方式"
-                />
-              </Dropdown>
-            ) : null}
-          </div>
         </div>
       ) : null}
     </Form>

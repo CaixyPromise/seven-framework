@@ -848,6 +848,7 @@ func (s *Service) VerifyPasskey(ctx context.Context, request loginfacade.Passkey
 			"clientDataJSON":       request.ClientDataJSON,
 			"authenticatorData":    request.AuthenticatorData,
 			"signature":            request.Signature,
+			"userHandle":           request.UserHandle,
 		},
 	})
 	if err != nil {

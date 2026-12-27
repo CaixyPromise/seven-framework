@@ -74,18 +74,30 @@ func (s *ChallengeService) StartChallenge(ctx context.Context, request facade.St
 	if err := ensureRequiredProofStepsAvailable(session, policy); err != nil {
 		return nil, err
 	}
+	// Optional email is delivered only on an explicit request. It must not
+	// throttle or prevent verification with a different eligible factor.
+	var immediate []*domain.ChallengeStep
 	for i := range session.Steps {
-		if err := s.ensureStepTriggerAllowed(ctx, session, &session.Steps[i]); err != nil {
+		step := &session.Steps[i]
+		if step.ChallengeType == domain.ChallengeTypeEmailOneTimePassword && session.IsSwitchable(step) {
+			hints := step.EnsureUserInterfaceHints()
+			hints["deliveryState"] = "NOT_SENT"
+			hints["emailMasked"] = challengeinfra.MaskEmail(emailThrottleTarget(session))
+			hints["refreshable"] = true
+			continue
+		}
+		immediate = append(immediate, step)
+		if err := s.ensureStepTriggerAllowed(ctx, session, step); err != nil {
 			return nil, err
 		}
 	}
-	for i := range session.Steps {
-		if err := s.steps.PrepareStep(ctx, session, &session.Steps[i]); err != nil {
+	for _, step := range immediate {
+		if err := s.steps.PrepareStep(ctx, session, step); err != nil {
 			return nil, err
 		}
 	}
-	for i := range session.Steps {
-		if err := s.recordStepTrigger(ctx, session, &session.Steps[i]); err != nil {
+	for _, step := range immediate {
+		if err := s.recordStepTrigger(ctx, session, step); err != nil {
 			return nil, err
 		}
 	}
@@ -118,7 +130,12 @@ func (s *ChallengeService) filterEligibleSteps(ctx context.Context, session *dom
 	session.Steps = steps
 	session.RefreshRecommendedStepIdentifier(now)
 	if session.CurrentStep(now) == nil {
-		return apperrors.Operation("当前主体没有可用的验证方式")
+		err := apperrors.Operation("当前主体没有可用的验证方式")
+		policy, ok := domain.LookupChallengeActionPolicy(session.BusinessAction)
+		if ok && policy.CanEnrollForOperation() {
+			return err.WithDetails(map[string]any{"enrollmentRequired": true})
+		}
+		return err
 	}
 	return nil
 }
@@ -244,8 +261,11 @@ func (s *ChallengeService) Respond(ctx context.Context, challengeIdentifier stri
 	if err := s.clearThrottleFailures(ctx, throttleKeys); err != nil {
 		return nil, err
 	}
+	// Keep plaintext codes out of the persisted session and all replay responses.
+	var codes []string
 	if session.ChallengeState == domain.ChallengeStatePassed {
-		if err := s.completion.OnPassed(ctx, session); err != nil {
+		codes, err = s.completion.complete(ctx, session)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -253,7 +273,12 @@ func (s *ChallengeService) Respond(ctx context.Context, challengeIdentifier stri
 		return nil, err
 	}
 	if session.ChallengeState == domain.ChallengeStatePassed {
-		return s.buildPassedResponse(ctx, session)
+		result, err := s.buildPassedResponse(ctx, session)
+		if err != nil {
+			return nil, err
+		}
+		result.RecoveryCodes = codes
+		return result, nil
 	}
 	return &facade.RespondChallengeResponse{
 		ChallengeState:            string(session.ChallengeState),
@@ -296,6 +321,9 @@ func (s *ChallengeService) Refresh(ctx context.Context, challengeIdentifier stri
 	step, err := s.findStep(session, request.StepIdentifier, now)
 	if err != nil {
 		return nil, err
+	}
+	if step.StepState != domain.ChallengeStepStateInProgress {
+		return nil, apperrors.Operation("当前步骤不可刷新")
 	}
 	if err := s.ensureRefreshThrottleContext(ctx, session, step); err != nil {
 		return nil, err
@@ -824,7 +852,10 @@ func toStartChallengeResponse(session *domain.ChallengeSession, now time.Time) f
 	for i := range session.Steps {
 		step := &session.Steps[i]
 		hints := cloneStringAnyMap(step.UserInterfaceHints)
-		if cooldown := emailOTPResendCooldownSeconds(session, step, now); cooldown > 0 {
+		if step.StepState != domain.ChallengeStepStateInProgress {
+			hints = nil
+		}
+		if cooldown := emailOTPResendCooldownSeconds(session, step, now); hints != nil && cooldown > 0 {
 			hints["resendCooldownSeconds"] = cooldown
 		}
 		steps = append(steps, facade.ChallengeStepVO{

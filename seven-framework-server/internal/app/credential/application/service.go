@@ -120,11 +120,12 @@ func (s *Service) UpsertTotpCredential(ctx context.Context, command facade.Upser
 	})
 }
 
-func (s *Service) CompleteTotpBinding(ctx context.Context, command facade.CompleteTotpBindingCommand) error {
+func (s *Service) CompleteTotpBinding(ctx context.Context, command facade.CompleteTotpBindingCommand) ([]string, error) {
 	if s.envelope == nil || s.codec == nil {
-		return fmt.Errorf("credential totp binding service is not configured")
+		return nil, fmt.Errorf("credential totp binding service is not configured")
 	}
-	return s.withTx(ctx, func(txCtx context.Context) error {
+	var issued *domain.RegeneratedRecoveryCodes
+	err := s.withTx(ctx, func(txCtx context.Context) error {
 		secretEnvelope, err := s.envelope.EncryptString(txCtx, command.PlainSecret)
 		if err != nil {
 			return err
@@ -140,9 +141,13 @@ func (s *Service) CompleteTotpBinding(ctx context.Context, command facade.Comple
 		}); err != nil {
 			return err
 		}
-		_, err = s.domain.RegenerateRecoveryCodes(txCtx, command.UserID, command.RecoveryBatchSize)
+		issued, err = s.domain.RegenerateRecoveryCodes(txCtx, command.UserID, command.RecoveryBatchSize)
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return issued.PlainCodes, nil
 }
 
 func (s *Service) DisableTotpCredential(ctx context.Context, userID int64) (bool, error) {
@@ -204,8 +209,9 @@ func (s *Service) SavePasskeyCredential(ctx context.Context, command facade.Save
 	})
 }
 
-func (s *Service) CompletePasskeyBinding(ctx context.Context, command facade.CompletePasskeyBindingCommand) error {
-	return s.withTx(ctx, func(txCtx context.Context) error {
+func (s *Service) CompletePasskeyBinding(ctx context.Context, command facade.CompletePasskeyBindingCommand) ([]string, error) {
+	var issued *domain.RegeneratedRecoveryCodes
+	err := s.withTx(ctx, func(txCtx context.Context) error {
 		if err := s.domain.SavePasskeyCredential(txCtx, domain.SavePasskeyInput{
 			UserID:            command.UserID,
 			CredentialKey:     command.CredentialKey,
@@ -221,9 +227,14 @@ func (s *Service) CompletePasskeyBinding(ctx context.Context, command facade.Com
 		}); err != nil {
 			return err
 		}
-		_, err := s.domain.RegenerateRecoveryCodes(txCtx, command.UserID, command.RecoveryBatchSize)
+		var err error
+		issued, err = s.domain.RegenerateRecoveryCodes(txCtx, command.UserID, command.RecoveryBatchSize)
 		return err
 	})
+	if err != nil {
+		return nil, err
+	}
+	return issued.PlainCodes, nil
 }
 
 func (s *Service) DisablePasskeyCredential(ctx context.Context, userID int64, credentialKey string) (bool, error) {

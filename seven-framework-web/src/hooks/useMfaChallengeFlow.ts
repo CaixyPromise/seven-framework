@@ -1,18 +1,19 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   getChallenge,
   refreshChallenge,
   respondChallenge,
   type RespondChallengeResponse,
-  type ChallengeStep,
-  type StartChallengeResponse,
 } from '@/api/challengeController';
+import { supportsPasskey } from '@/lib/security/webauthn';
+import { activeMethods, deadline, isExpired, snapshot } from './challenge-state.js';
 import { startMfaChallenge, type MfaBusinessAction } from '@/api/mfaController';
 import { resolveSemanticErrorMessage } from '@/lib/http/error-semantics';
 import type { ApiResponse, ChallengeRequiredPayload } from '@/lib/http/types';
 
 export interface StartMfaFlowOptions {
   action: MfaBusinessAction;
+  onRecoveryCodes?: (codes: string[]) => void;
   extensionContext?: Record<string, unknown>;
   requestedTimeToLiveSeconds?: number;
   flowNonce?: string;
@@ -52,234 +53,171 @@ function readChallengeFailureData(error: unknown): RespondChallengeResponse | nu
   }
   return {
     ...candidate,
-    message: readErrorMessage(error, '挑战验证失败'),
+    message: readErrorMessage(error, '验证失败'),
   };
 }
 
+type Session = ReturnType<typeof snapshot>;
+
 export function useMfaChallengeFlow(options?: UseMfaChallengeFlowOptions) {
-  const [challenge, setChallenge] = useState<StartChallengeResponse | null>(null);
-  const [currentStepIdentifier, setCurrentStepIdentifier] = useState<string | null>(null);
-  const [activeFlowNonce, setActiveFlowNonce] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<Session | null>(null);
+  const [selected, setSelected] = useState<string>();
+  const [flowNonce, setFlowNonce] = useState<string | null>(null);
   const [lastResponse, setLastResponse] = useState<RespondChallengeResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  // A closed dialog may still have a response in flight when the next request opens.
+  const generation = useRef(0);
+  const pending = useRef(false);
+  const onRecoveryCodes = useRef<StartMfaFlowOptions['onRecoveryCodes']>(undefined);
 
-  const inProgressSteps = useMemo<ChallengeStep[]>(() => {
-    if (!challenge?.steps?.length) {
-      return [];
-    }
-    return challenge.steps.filter((step) => step.stepState === 'IN_PROGRESS');
-  }, [challenge]);
-
-  const currentStep = useMemo<ChallengeStep | null>(() => {
-    if (!challenge?.steps?.length) {
-      return null;
-    }
-    if (currentStepIdentifier) {
-      const matched = challenge.steps.find((step) => step.stepIdentifier === currentStepIdentifier);
-      if (matched) {
-        return matched;
-      }
-    }
-    if (challenge.recommendedStepIdentifier) {
-      const recommended = challenge.steps.find(
-        (step) => step.stepIdentifier === challenge.recommendedStepIdentifier,
-      );
-      if (recommended) {
-        return recommended;
-      }
-    }
-    return inProgressSteps[0] ?? challenge.steps[0] ?? null;
-  }, [challenge, currentStepIdentifier, inProgressSteps]);
+  const { availableSteps, currentStep } = activeMethods(challenge, selected, supportsPasskey());
 
   const reset = useCallback(() => {
-    setChallenge(null);
-    setCurrentStepIdentifier(null);
-    setActiveFlowNonce(null);
-    setLastResponse(null);
+    generation.current++;
+    onRecoveryCodes.current = undefined;
+    pending.current = false;
     setBusy(false);
+    setChallenge(null);
+    setSelected(undefined);
+    setFlowNonce(null);
+    setLastResponse(null);
   }, []);
 
-  const applyChallengePayload = useCallback(
-    (payload: ChallengeRequiredPayload | StartChallengeResponse | null, flowNonce?: string | null) => {
-      if (!payload?.challengeIdentifier) {
-        reset();
-        return;
-      }
-      const nextChallenge = payload as StartChallengeResponse;
-      setChallenge(nextChallenge);
-      setCurrentStepIdentifier(
-        nextChallenge.recommendedStepIdentifier
-          ?? nextChallenge.steps?.[0]?.stepIdentifier
-          ?? null,
-      );
-      if (flowNonce !== undefined) {
-        setActiveFlowNonce(flowNonce);
-      }
-      setLastResponse(null);
-    },
-    [reset],
-  );
+  const openWithPayload = useCallback((payload: ChallengeRequiredPayload) => {
+    reset();
+    setChallenge(snapshot(payload));
+    setFlowNonce(payload.flowNonce ?? null);
+  }, [reset]);
 
-  const start = useCallback(
-    async (params: StartMfaFlowOptions) => {
-      setBusy(true);
-      try {
-        const response = await startMfaChallenge({
-          businessAction: params.action,
-          extensionContext: params.extensionContext,
-          requestedTimeToLiveSeconds: params.requestedTimeToLiveSeconds,
-          flowNonce: params.flowNonce,
-        });
-        const data = response?.data ?? null;
-        if (!data?.challengeIdentifier) {
-          throw new Error('挑战发起失败，未返回挑战标识');
-        }
-        applyChallengePayload(data, params.flowNonce ?? null);
-        return data;
-      } finally {
-        setBusy(false);
-      }
-    },
-    [applyChallengePayload],
-  );
+  function finish(id: number) {
+    if (id !== generation.current) return;
+    pending.current = false;
+    setBusy(false);
+  }
 
-  const openWithPayload = useCallback(
-    (payload: ChallengeRequiredPayload) => {
-      applyChallengePayload(payload, payload?.flowNonce ?? null);
-    },
-    [applyChallengePayload],
-  );
-
-  const switchStep = useCallback(
-    (stepIdentifier: string) => {
-      if (!stepIdentifier) {
-        return;
-      }
-      const targetStep = inProgressSteps.find((step) => step.stepIdentifier === stepIdentifier);
-      if (!targetStep) {
-        return;
-      }
-      setCurrentStepIdentifier(stepIdentifier);
-      setLastResponse(null);
-    },
-    [inProgressSteps],
-  );
-
-  const refreshCurrentStep = useCallback(async () => {
-    if (!challenge?.challengeIdentifier || !currentStep?.stepIdentifier) {
-      return null;
-    }
+  async function start(params: StartMfaFlowOptions) {
+    if (pending.current || challenge) throw new Error('请先完成当前验证');
+    const id = generation.current;
+    pending.current = true;
     setBusy(true);
     try {
-      const response = await refreshChallenge(challenge.challengeIdentifier, {
-        stepIdentifier: currentStep.stepIdentifier,
+      const { data } = await startMfaChallenge({
+        businessAction: params.action,
+        extensionContext: params.extensionContext,
+        requestedTimeToLiveSeconds: params.requestedTimeToLiveSeconds,
+        flowNonce: params.flowNonce,
       });
-      const data = response?.data ?? null;
-      if (data?.challengeIdentifier) {
-        applyChallengePayload(data, activeFlowNonce);
+      if (id !== generation.current || !data?.challengeIdentifier) {
+        throw new Error('无法开始验证，请重试');
       }
+      openWithPayload({ ...data, flowNonce: params.flowNonce });
+      onRecoveryCodes.current = params.onRecoveryCodes;
       return data;
-    } catch (error) {
-      const payloadCode = (error as { payload?: { code?: number } })?.payload?.code;
-      if (payloadCode === 40400) {
-        throw new Error('验证会话已失效，请关闭验证窗口后重新提交操作');
-      }
-      throw new Error(readErrorMessage(error, '验证码发送失败，请稍后重试'));
     } finally {
-      setBusy(false);
+      finish(id);
     }
-  }, [challenge, currentStep, activeFlowNonce, applyChallengePayload]);
+  }
 
-  const submitCurrentStep = useCallback(
-    async (params: SubmitCurrentStepOptions) => {
-      if (!challenge?.challengeIdentifier) {
-        throw new Error('挑战会话不存在，请先发起挑战');
+  function switchStep(stepIdentifier: string) {
+    if (pending.current || !availableSteps.some((s) => s.stepIdentifier === stepIdentifier)) return;
+    setSelected(stepIdentifier);
+    setLastResponse(null);
+  }
+
+  async function runStep(operation: 'refresh' | 'submit', params?: SubmitCurrentStepOptions) {
+    const identifier = challenge?.challengeIdentifier;
+    const stepIdentifier = currentStep?.stepIdentifier;
+    if (!identifier || !stepIdentifier || pending.current) return;
+    const id = generation.current;
+    pending.current = true;
+    setBusy(true);
+    try {
+      if (operation === 'refresh') {
+        const { data } = await refreshChallenge(identifier, { stepIdentifier });
+        if (id !== generation.current) return;
+        if (data?.challengeIdentifier !== identifier) throw new Error('刷新失败，请重试');
+        setChallenge(snapshot(data));
+        setSelected(stepIdentifier);
+        setLastResponse(null);
+        return;
       }
-      const stepIdentifier = params.stepIdentifier || currentStep?.stepIdentifier;
-      if (!stepIdentifier) {
-        throw new Error('挑战步骤不存在，请刷新后重试');
+
+      const { data } = await respondChallenge(identifier, { stepIdentifier, payload: params?.payload });
+      if (id !== generation.current) return;
+      if (data?.challengeState === 'PASSED') {
+        // Release the dialog before resolving the queued request or refetching profile data.
+        const showCodes = onRecoveryCodes.current;
+        reset();
+        if (data.recoveryCodes?.length) showCodes?.(data.recoveryCodes);
+        await options?.onPassed?.({ proofToken: data.proofToken, flowNonce: flowNonce ?? undefined, response: data });
+        return;
       }
-
-      setBusy(true);
-      try {
-        const response = await respondChallenge(challenge.challengeIdentifier, {
-          stepIdentifier,
-          payload: params.payload,
-        });
-        const data = response?.data;
-        if (!data) {
-          throw new Error('挑战响应失败，请稍后重试');
-        }
-        setLastResponse(data);
-
-        if (data.challengeState === 'PASSED') {
-          await options?.onPassed?.({
-            proofToken: data.proofToken,
-            flowNonce: activeFlowNonce ?? undefined,
-            response: data,
-          });
-          reset();
-          return data;
-        }
-
-        if (data.challengeState === 'FAILED' || data.challengeState === 'EXPIRED') {
-          throw new Error('挑战已失效，请重新发起');
-        }
-
+      if (data?.challengeState === 'PENDING' && data.nextStepIdentifier) {
+        // The previous step is consumed. Never submit it again if the snapshot fails.
+        setSelected(data.nextStepIdentifier);
+        setLastResponse(null);
         try {
-          const sessionResponse = await getChallenge(challenge.challengeIdentifier);
-          if (sessionResponse?.data?.challengeIdentifier) {
-            applyChallengePayload(sessionResponse.data, activeFlowNonce);
-          }
+          const next = await getChallenge(identifier);
+          if (id !== generation.current) return;
+          if (next.data?.challengeIdentifier !== identifier) throw new Error();
+          const updated = snapshot(next.data);
+          const { currentStep: nextStep } = activeMethods(updated, data.nextStepIdentifier);
+          if (nextStep?.stepIdentifier !== data.nextStepIdentifier) throw new Error();
+          setChallenge(updated);
         } catch {
-          // 忽略会话快照刷新失败，继续保留当前挑战状态。
+          if (id === generation.current) setLastResponse({ challengeState: 'EXPIRED' });
         }
-
-        if (data.nextStepIdentifier) {
-          setCurrentStepIdentifier(data.nextStepIdentifier);
-        } else if (data.recommendedStepIdentifier) {
-          setCurrentStepIdentifier(data.recommendedStepIdentifier);
-        }
-        return data;
-      } catch (error) {
-        const payloadCode = (error as { payload?: { code?: number } })?.payload?.code;
-        const payloadData = (error as { payload?: { data?: ChallengeRequiredPayload } })?.payload?.data;
-        if (payloadCode === 40120 && payloadData?.challengeIdentifier) {
-          openWithPayload(payloadData);
-        }
-        const failureData = readChallengeFailureData(error);
-        if (failureData) {
-          setLastResponse(failureData);
-          if (failureData.nextStepIdentifier) {
-            setCurrentStepIdentifier(failureData.nextStepIdentifier);
-          } else if (failureData.recommendedStepIdentifier) {
-            setCurrentStepIdentifier(failureData.recommendedStepIdentifier);
-          }
-          return failureData;
-        }
-        throw new Error(readErrorMessage(error, '挑战验证失败'));
-      } finally {
-        setBusy(false);
+        return;
       }
-    },
-    [challenge, currentStep, options, activeFlowNonce, reset, openWithPayload, applyChallengePayload],
-  );
-
-  const isActive = Boolean(challenge?.challengeIdentifier);
+      setLastResponse({ challengeState: data?.challengeState === 'FAILED' ? 'FAILED' : 'EXPIRED' });
+    } catch (error) {
+      if (id !== generation.current) return;
+      const payload = (error as { payload?: ApiResponse<ChallengeRequiredPayload> }).payload;
+      if (payload?.code === 40120 && payload.data?.challengeIdentifier) {
+        openWithPayload({ ...payload.data, flowNonce: payload.data.flowNonce ?? flowNonce ?? undefined });
+        return;
+      }
+      const failure = readChallengeFailureData(error);
+      if (isExpired(payload)) {
+        setLastResponse({ challengeState: 'EXPIRED' });
+        return;
+      }
+      if (!failure) {
+        const details = payload?.data as { cooldownSeconds?: number } | undefined;
+        const resendAt = deadline(Date.now(), details?.cooldownSeconds);
+        if (operation === 'refresh' && resendAt) {
+          setChallenge((previous) => previous && ({
+            ...previous,
+            steps: previous.steps.map((step) => step.stepIdentifier === stepIdentifier
+              ? { ...step, resendAt } : step),
+          }));
+        }
+        setLastResponse(null);
+        throw new Error(readErrorMessage(error, '操作失败，请重试'));
+      }
+      const exhausted = failure.remainingAttemptCount === 0;
+      const retryAt = deadline(Date.now(), failure.cooldownSeconds);
+      setChallenge((previous) => previous && ({
+        ...previous,
+        steps: previous.steps.map((step) => step.stepIdentifier === stepIdentifier
+          ? { ...step, retryAt, remainingAttemptCount: failure.remainingAttemptCount,
+            stepState: exhausted ? 'LOCKED' : step.stepState }
+          : step),
+      }));
+      setSelected(exhausted ? failure.nextStepIdentifier : stepIdentifier);
+      setLastResponse(exhausted && failure.challengeState === 'PENDING'
+        ? { message: '此方式的验证次数已用完，请换一种方式。' }
+        : failure);
+    } finally {
+      finish(id);
+    }
+  }
 
   return {
-    challenge,
-    currentStep,
-    availableSteps: inProgressSteps,
-    flowNonce: activeFlowNonce,
-    lastResponse,
-    busy,
-    isActive,
-    start,
-    openWithPayload,
-    switchStep,
-    refreshCurrentStep,
-    submitCurrentStep,
-    reset,
+    challenge, currentStep, availableSteps, flowNonce, lastResponse, busy,
+    isActive: Boolean(challenge?.challengeIdentifier),
+    start, openWithPayload, switchStep, reset,
+    refreshCurrentStep: () => runStep('refresh'),
+    submitCurrentStep: (params: SubmitCurrentStepOptions) => runStep('submit', params),
   };
 }

@@ -21,11 +21,16 @@ func NewCompletionHandler(store provider.SubjectCredentialStore, recoveryBatchSi
 }
 
 func (h *CompletionHandler) OnPassed(ctx context.Context, session *domain.ChallengeSession) error {
+	_, err := h.complete(ctx, session)
+	return err
+}
+
+func (h *CompletionHandler) complete(ctx context.Context, session *domain.ChallengeSession) ([]string, error) {
 	if h == nil || h.store == nil {
-		return apperrors.System("challenge completion handler未配置")
+		return nil, apperrors.System("challenge completion handler未配置")
 	}
 	if session == nil {
-		return apperrors.Params("challenge session不能为空")
+		return nil, apperrors.Params("challenge session不能为空")
 	}
 	switch domain.BusinessAction(strings.TrimSpace(session.BusinessAction)) {
 	case domain.BusinessActionMFAOTPBind, domain.BusinessActionMFAOTPSwitch:
@@ -36,21 +41,21 @@ func (h *CompletionHandler) OnPassed(ctx context.Context, session *domain.Challe
 		}
 		plainSecret = strings.TrimSpace(plainSecret)
 		if plainSecret == "" {
-			return apperrors.Params("challenge otp pending secret不能为空")
+			return nil, apperrors.Params("challenge otp pending secret不能为空")
 		}
 		batchSize, err := h.requiredRecoveryBatchSize()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		return h.store.CompleteTotpBinding(ctx, session, plainSecret, time.Now(), batchSize)
 	case domain.BusinessActionMFAPasskeyBind, domain.BusinessActionMFAPasskeySwitch:
 		registration, err := parsePasskeyRegistration(session)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		batchSize, err := h.requiredRecoveryBatchSize()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		return h.store.CompletePasskeyBinding(
 			ctx,
@@ -61,7 +66,7 @@ func (h *CompletionHandler) OnPassed(ctx context.Context, session *domain.Challe
 			batchSize,
 		)
 	default:
-		return nil
+		return nil, nil
 	}
 }
 

@@ -1,33 +1,53 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { activeMethods, deadline, isExpired, snapshot } from '../src/hooks/challenge-state.js';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const password = { stepIdentifier: 'password', stepState: 'IN_PROGRESS' };
+const email = {
+  stepIdentifier: 'email', stepState: 'IN_PROGRESS',
+  userInterfaceHints: { resendCooldownSeconds: 30 },
+};
 
-test('expired email challenge refresh is surfaced without a false resend cooldown', () => {
-  const hook = fs.readFileSync(path.join(root, 'src/hooks/useMfaChallengeFlow.ts'), 'utf8');
-  const modal = fs.readFileSync(path.join(root, 'src/components/challenge/index.tsx'), 'utf8');
-  const otp = fs.readFileSync(
-    path.join(root, 'src/components/challenge/components/OtpForm.tsx'),
-    'utf8',
-  );
-
-  assert.match(hook, /payloadCode === 40400/);
-  assert.match(hook, /验证会话已失效，请关闭验证窗口后重新提交操作/);
-  assert.match(modal, /setError\(message\)/);
-  assert.match(otp, /authoritative countdown through the[\s\S]*resendCooldownSeconds hint/);
-  assert.doesNotMatch(otp, /COOLDOWN_DURATION/);
-  assert.doesNotMatch(otp, /await onSendCode\(\);\s*setCountdown/);
+test('expired refresh is terminal and a failed send invents no resend cooldown', () => {
+  assert.ok(isExpired({ code: 40400 }));
+  assert.ok(isExpired({ code: 50001, message: '挑战已过期' }));
+  assert.ok(isExpired({ data: { challengeState: 'EXPIRED' } }));
+  assert.equal(isExpired({ code: 42900 }), false);
+  assert.equal(deadline(5000, undefined), 0);
+  assert.equal(deadline(5000, -1), 0);
+  assert.equal(deadline(5000, 12), 17000);
 });
 
-test('email OTP separates resend cooldown from verification cooldown', () => {
-  const modal = fs.readFileSync(path.join(root, 'src/components/challenge/index.tsx'), 'utf8');
+test('email refresh stays on the selected method and allows immediate verification', () => {
+  const session = snapshot({ steps: [password, email], recommendedStepIdentifier: 'password' }, 1000);
+  const { currentStep } = activeMethods(session, 'email');
+  assert.equal(currentStep.stepIdentifier, 'email');
+  assert.equal(currentStep.resendAt, 31000);
+  assert.equal(currentStep.retryAt, 0);
+});
 
-  assert.match(modal, /hints\.resendCooldownSeconds/);
-  assert.match(modal, /cooldownSeconds=\{resendCooldownSeconds\}/);
-  assert.match(modal, /disabled=\{challengeFlow\.busy \|\| verificationCountdown > 0\}/);
-  assert.match(modal, /秒后可重试/);
-  assert.match(modal, /form\.setFieldValue\('oneTimePassword', undefined\)/);
+test('switching away and back preserves independent cooldown deadlines', () => {
+  const session = snapshot({ steps: [password, { ...email, cooldownSeconds: 3 }] }, 1000);
+  assert.equal(activeMethods(session, 'password').currentStep.retryAt, 0);
+  const { currentStep } = activeMethods(session, 'email');
+  assert.equal(currentStep.retryAt, 4000);
+  assert.equal(currentStep.resendAt, 31000);
+});
+
+test('locked and completed methods cannot be selected even if still recommended', () => {
+  const steps = [{ ...password, stepState: 'LOCKED' }, { ...email, stepState: 'COMPLETED' }];
+  const session = snapshot({ steps, recommendedStepIdentifier: 'password' });
+  assert.equal(activeMethods(session, 'email').currentStep, null);
+  const next = snapshot({ ...session, steps: [...steps, { ...password, stepIdentifier: 'otp' }] });
+  assert.equal(activeMethods(next, 'email').currentStep.stepIdentifier, 'otp');
+});
+
+test('unavailable browser passkeys only fall back to eligible alternatives', () => {
+  const key = { stepIdentifier: 'key', challengeType: 'WEBAUTHN_PASSKEY_ASSERTION', stepState: 'IN_PROGRESS' };
+  const otp = { stepIdentifier: 'otp', challengeType: 'TIME_BASED_ONE_TIME_PASSWORD', stepState: 'IN_PROGRESS' };
+  const future = { ...password, stepState: 'PENDING' };
+  const session = snapshot({ steps: [key, otp, future], recommendedStepIdentifier: 'key' });
+  assert.equal(activeMethods(session, undefined, true).currentStep.stepIdentifier, 'key');
+  assert.equal(activeMethods(session, 'key', false).currentStep.stepIdentifier, 'otp');
+  assert.equal(activeMethods(snapshot({ steps: [key, future] }), undefined, false).currentStep, null);
 });

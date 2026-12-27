@@ -54,6 +54,7 @@ function createChallengeError(
 }
 
 function normalizePresenterError(error: unknown): ChallengeError {
+  if (isChallengeRetryError(error, 'CHALLENGE_RETRY_EXHAUSTED')) return error;
   if ((error as { code?: string })?.code === 'CHALLENGE_CANCELLED') {
     return createChallengeError('CHALLENGE_CANCELLED', '挑战已取消', error);
   }
@@ -95,7 +96,7 @@ function processQueue() {
       task.reject(normalizePresenterError(error));
     })
     .finally(() => {
-      if (activeTask?.fingerprint === task.fingerprint) {
+      if (activeTask === task) {
         activeTask = null;
       }
       processQueue();
@@ -225,4 +226,19 @@ export function isChallengeRetryError(
     return true;
   }
   return retryCode === code;
+}
+
+let presentEnrollment: (() => Promise<boolean>) | null = null;
+
+export function registerEnrollmentPresenter(present: () => Promise<boolean>) {
+  presentEnrollment = present;
+  return () => {
+    if (presentEnrollment === present) presentEnrollment = null;
+  };
+}
+
+export async function waitForEnrollment() {
+  if (!await presentEnrollment?.()) {
+    throw createChallengeError('CHALLENGE_CANCELLED', '验证已取消');
+  }
 }

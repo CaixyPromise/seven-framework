@@ -35,12 +35,8 @@ import { useSafeRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
 import { pixelAvatarDataUrl } from '@/components/user/pixelAvatarDataUrl';
 import NotificationBell from '@/components/notification/NotificationBell';
 
-const THEME_PRESET_COLORS: Record<string, string> = {
-  blue: '#007AFF',
-  green: '#16A34A',
-  purple: '#7C3AED',
-  orange: '#EA580C',
-};
+import { BrandMark } from '@/components/BrandMark';
+import { useBrandColor } from '@/hooks/useBrandColor';
 
 const GlobalLayoutShell = ({
   children,
@@ -66,12 +62,9 @@ const GlobalLayoutShell = ({
   };
   const title = useConfigValue<string>('SEVEN_FRONTEND_METADATA.title');
   const shortTitle = useConfigValue<string>('SEVEN_FRONTEND_METADATA.shortTitle');
-  const themePreset = useConfigValue<string>('SEVEN_FRONTEND_METADATA.themePrimaryColor');
   const resolvedTitle = title?.value || 'Seven Framework';
   const resolvedShortTitle = shortTitle?.value || resolvedTitle;
-  const primaryColor =
-    THEME_PRESET_COLORS[String(themePreset?.value ?? '').trim().toLowerCase()] ??
-    THEME_PRESET_COLORS.blue;
+  const primaryColor = useBrandColor();
   const hidePageHeaderTitle =
     pathname === '/system/docker' || pathname.startsWith('/system/docker/');
   const logoutMutation = useLogoutMutation();
@@ -98,28 +91,6 @@ const GlobalLayoutShell = ({
     navigate('/login', { replace: true });
   };
 
-  const brandMark = (
-    <span
-      aria-hidden="true"
-      style={{
-        display: 'inline-grid',
-        width: 32,
-        height: 32,
-        minWidth: 32,
-        placeItems: 'center',
-        borderRadius: 10,
-        background: `linear-gradient(135deg, ${primaryColor} 0%, #22d3ee 100%)`,
-        boxShadow: '0 8px 18px -12px rgba(14, 116, 144, 0.72)',
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: 800,
-        lineHeight: 1,
-      }}
-    >
-      7
-    </span>
-  );
-
   return (
     <ConfigProvider theme={{ token: { colorPrimary: primaryColor } }}>
       <div
@@ -133,7 +104,7 @@ const GlobalLayoutShell = ({
           bgLayoutImgList={[]}
           route={{ path: '/', routes: routeConfig }}
           appList={system.appList || []}
-          logo={brandMark}
+          logo={<BrandMark primaryColor={primaryColor} />}
           title={resolvedTitle}
           menuHeaderRender={(logoDom) => (
             <div
@@ -273,6 +244,7 @@ const GlobalLayoutShell = ({
           {...settings}
         >
           <PageContainer
+            className={pathname === '/account/settings' ? 'account-container' : undefined}
             title={hidePageHeaderTitle ? false : undefined}
             style={{
               padding: '16px',

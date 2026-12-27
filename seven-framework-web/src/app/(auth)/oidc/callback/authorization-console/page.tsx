@@ -9,6 +9,7 @@ import { exchangeOidcToken, ssoLogout } from '@/api/ssoController';
 import { CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 import { resolveSafePostLoginTarget } from '@/lib/auth/navigation';
 import { clearPkceSession, readPkceSession } from '@/lib/auth/oidc';
+import { broadcastAuthSessionEvent } from '@/lib/auth/session-sync';
 import { parseJwtPayload } from '@/lib/auth/token';
 import { useAuthStore } from '@/store/auth';
 import { fetchCurrentUser, normalizeCurrentUser } from '@/services/auth';
@@ -79,6 +80,10 @@ export default function AuthorizationConsoleOidcCallbackPage() {
 
         const currentUserResponse = await fetchCurrentUser({ skipAuthRedirect: true });
         setUser(currentUserResponse?.data ? normalizeCurrentUser(currentUserResponse.data) : null);
+        const subject = parseJwtPayload(issuedAccessToken)?.sub;
+        if (typeof subject === 'string' && subject) {
+          broadcastAuthSessionEvent({ type: 'login', subject, at: Date.now() });
+        }
         queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
 
         clearPkceSession(clientId);
