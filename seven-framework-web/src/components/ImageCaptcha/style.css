@@ -29,3 +29,67 @@
   border-bottom-left-radius: 5px;
 }
 .image-captcha-refresh:is(:hover, :focus-visible) .image-captcha-icon { opacity: 1; }
+
+.captcha-control { grid-column: 1 / -1; min-width: 0; }
+.login-register-grid .captcha-control { margin-bottom: 12px; }
+.captcha-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+.captcha-actions button {
+  padding: 0;
+  min-height: 32px;
+  font-size: 13px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.captcha-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.captcha-actions button:hover { text-decoration: underline; }
+.captcha-actions button:disabled { cursor: wait; opacity: .55; }
+.captcha-control audio { width: 100%; height: 40px; margin-top: 8px; }
+.captcha-puzzle { text-align: center; font-size: 13px; }
+.captcha-scene {
+  width: 100%;
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #d3ebff;
+}
+.captcha-scene img { position: absolute; inset: 0 auto auto 0; width: 100%; }
+.captcha-scene img + img { filter: drop-shadow(0 2px 3px #15264b88); }
+.captcha-puzzle input[type=range] {
+  display: block;
+  width: 100%;
+  height: 38px;
+  margin: 10px 0 4px;
+  cursor: grab;
+  border-radius: 9px;
+  accent-color: var(--puzzle-accent);
+}
+.captcha-puzzle input:focus-visible { outline: 2px solid var(--puzzle-accent); outline-offset: 2px; }
+.captcha-puzzle input:active { cursor: grabbing; }
+@media (forced-colors: none) {
+  .captcha-puzzle input[type=range] {
+    appearance: none;
+    background: linear-gradient(to right, var(--puzzle-progress) var(--puzzle-position), var(--puzzle-track) 0);
+  }
+  .captcha-puzzle input::-webkit-slider-thumb {
+    appearance: none;
+    width: 46px;
+    height: 38px;
+    border-radius: 9px;
+    background: var(--puzzle-accent) center / 22px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6l6 6-6 6m7-12 6 6-6 6'/%3E%3C/svg%3E");
+  }
+  .captcha-puzzle input::-moz-range-thumb {
+    width: 46px;
+    height: 38px;
+    border: 0;
+    border-radius: 9px;
+    background: var(--puzzle-accent);
+  }
+}

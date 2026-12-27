@@ -57,16 +57,17 @@ const (
 )
 
 type ChallengeStep struct {
-	StepIdentifier     string
-	ChallengeType      ChallengeType
-	StepPurpose        string
-	SlotNumber         int
-	AttemptNumber      int
-	MaxAttempts        int
-	CooldownSeconds    int
-	CooldownUntil      *time.Time
-	StepState          ChallengeStepState
-	UserInterfaceHints map[string]any
+	RequestCaptchaAudio bool `json:"-"`
+	StepIdentifier      string
+	ChallengeType       ChallengeType
+	StepPurpose         string
+	SlotNumber          int
+	AttemptNumber       int
+	MaxAttempts         int
+	CooldownSeconds     int
+	CooldownUntil       *time.Time
+	StepState           ChallengeStepState
+	UserInterfaceHints  map[string]any
 }
 
 func (s *ChallengeStep) EnsureUserInterfaceHints() map[string]any {

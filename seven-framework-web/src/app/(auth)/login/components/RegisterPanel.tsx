@@ -23,7 +23,7 @@ interface RegisterPanelProps {
   sessionResetKey?: number;
   onBack: () => void;
   onAccountBlur: (userAccount: string) => void | Promise<void>;
-  onRefreshCaptcha: (userAccount: string) => void | Promise<void>;
+  onRefreshCaptcha: (userAccount: string, audio?: boolean) => void | Promise<void>;
   onSubmit: (values: {
     userAccount: string;
     userName: string;
@@ -84,10 +84,10 @@ export default function RegisterPanel(props: RegisterPanelProps) {
     return () => window.clearTimeout(timer);
   }, [emailCountdown]);
 
-  const refreshCaptcha = async () => {
+  const refreshCaptcha = async (audio = false) => {
     try {
       const { userAccount } = await form.validateFields(['userAccount']);
-      await onRefreshCaptcha(userAccount.trim());
+      await onRefreshCaptcha(userAccount.trim(), audio);
     } catch {
       form.getFieldInstance('userAccount')?.focus();
     }
@@ -165,7 +165,7 @@ export default function RegisterPanel(props: RegisterPanelProps) {
               <Input size="large" prefix={<MailOutlined />} placeholder="用于接收验证码"
                 inputMode="email" autoComplete="email" />
             </Form.Item>
-            <ImageCaptcha codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
+            <ImageCaptcha puzzle={captcha?.puzzle} audio={captcha?.audio} codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
               numeric={captcha?.numeric} label="图形验证码" busy={loadingState || busy} onRefresh={refreshCaptcha} />
           </div>
         ) : (

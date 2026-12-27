@@ -80,6 +80,7 @@ type RespondChallengeResponse struct {
 }
 
 type RefreshChallengeRequest struct {
+	CaptchaAudio   bool   `json:"captchaAudio,omitempty"`
 	StepIdentifier string `json:"stepIdentifier,omitempty"`
 }
 

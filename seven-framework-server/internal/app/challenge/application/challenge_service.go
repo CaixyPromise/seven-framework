@@ -342,6 +342,7 @@ func (s *ChallengeService) Refresh(ctx context.Context, challengeIdentifier stri
 	if err := s.ensureStepTriggerAllowed(ctx, session, step); err != nil {
 		return nil, err
 	}
+	step.RequestCaptchaAudio = request.CaptchaAudio && step.ChallengeType == domain.ChallengeTypeImageCaptcha
 	if err := s.steps.RefreshStep(ctx, session, step); err != nil {
 		return nil, err
 	}

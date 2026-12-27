@@ -524,7 +524,7 @@ export default function LoginPage() {
     if (request !== registerRequest.current) return null;
     setRegisterCaptcha(stateResponse.data?.captcha ?? null);
     setRegisterSessionResetKey((current) => current + 1);
-    setRegisterInfo('请重新输入图形验证码');
+    setRegisterInfo('请重新完成验证');
     return {
       loginTransactionId: refreshedLoginTransactionId,
       loginContextId: refreshedLoginOptions.loginContextId,
@@ -536,7 +536,7 @@ export default function LoginPage() {
     refreshLoginTransaction,
   ]);
 
-  const loadRegisterState = useCallback(async (userAccount: string) => {
+  const loadRegisterState = useCallback(async (userAccount: string, captchaAudio = false) => {
     const request = ++registerRequest.current;
     const normalizedAccount = userAccount.trim();
     const activeLoginTransactionId = registerLoginTransactionIdRef.current || loginTransactionId;
@@ -552,6 +552,7 @@ export default function LoginPage() {
         loginTransactionId: activeLoginTransactionId,
         loginContextId: activeLoginContextId,
         userAccount: normalizedAccount,
+        captchaAudio,
       });
       if (request !== registerRequest.current) return null;
       setRegisterCaptcha(response.data?.captcha ?? null);
@@ -684,7 +685,11 @@ export default function LoginPage() {
       const result = response.data ?? null;
       setRegisterCaptcha(result?.captcha ?? null);
       if (!result?.sent) {
-        setRegisterError(result?.message || '验证码发送失败，请检查后重试');
+        setRegisterError(
+          result?.captcha?.puzzle
+            ? '验证未通过，请完成下方拼图。'
+            : result?.message || '验证码发送失败，请检查后重试',
+        );
       }
       return result;
     } catch (error) {
@@ -915,8 +920,8 @@ export default function LoginPage() {
                 onAccountBlur={(account) => {
                   void loadRegisterState(account);
                 }}
-                onRefreshCaptcha={async (account) => {
-                  await loadRegisterState(account);
+                onRefreshCaptcha={async (account, audio) => {
+                  await loadRegisterState(account, audio);
                 }}
                 onSubmit={(values) => {
                   void submitRegister(values);

@@ -14,14 +14,17 @@ type RequestContext struct {
 }
 
 type Captcha struct {
-	ExpiresAt           string `json:"expiresAt,omitempty"`
-	Numeric             bool   `json:"numeric"`
-	ChallengeIdentifier string `json:"challengeIdentifier"`
-	StepIdentifier      string `json:"stepIdentifier"`
-	ImageBase64         string `json:"imageBase64,omitempty"`
+	Puzzle              map[string]any `json:"puzzle,omitempty"`
+	Audio               string         `json:"audio,omitempty"`
+	ExpiresAt           string         `json:"expiresAt,omitempty"`
+	Numeric             bool           `json:"numeric"`
+	ChallengeIdentifier string         `json:"challengeIdentifier"`
+	StepIdentifier      string         `json:"stepIdentifier"`
+	ImageBase64         string         `json:"imageBase64,omitempty"`
 }
 
 type PasswordStateRequest struct {
+	CaptchaAudio       bool            `json:"captchaAudio,omitempty"`
 	LoginTransactionID string          `json:"loginTransactionId" validate:"required"`
 	LoginContextID     string          `json:"loginContextId,omitempty"`
 	UserAccount        string          `json:"userAccount" validate:"required"`
@@ -39,6 +42,7 @@ type PasswordSubmitRequest struct {
 }
 
 type RegisterStateRequest struct {
+	CaptchaAudio       bool            `json:"captchaAudio,omitempty"`
 	LoginTransactionID string          `json:"loginTransactionId" validate:"required"`
 	LoginContextID     string          `json:"loginContextId" validate:"required"`
 	UserAccount        string          `json:"userAccount" validate:"required"`

@@ -75,7 +75,7 @@ export async function getChallenge(
 
 export async function refreshChallenge(
   challengeIdentifier: string,
-  body: { stepIdentifier?: string },
+  body: { stepIdentifier?: string; captchaAudio?: boolean },
   options?: Record<string, unknown>,
 ) {
   return request<{ code: number; message?: string; data?: StartChallengeResponse }>(

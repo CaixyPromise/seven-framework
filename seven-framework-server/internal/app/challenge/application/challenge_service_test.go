@@ -2003,3 +2003,41 @@ func TestCaptchaConcurrentSubmissionIssuesOneProof(t *testing.T) {
 		t.Fatalf("expected one successful submission, got %d", passed)
 	}
 }
+
+func TestAdaptiveCaptchaRefreshKeepsAttemptBudget(t *testing.T) {
+	service, repo := newTestChallengeService(t, config.ChallengeConfig{SessionTTLSeconds: 300, ProofTokenTTLMinSeconds: 60, ProofTokenTTLMaxSeconds: 300, ImageMaxAttempts: 3})
+	start, err := service.StartChallenge(t.Context(), challengefacade.StartChallengeRequest{
+		IssuingServiceName: "system-admin", AudienceServiceNames: []string{"system-admin"}, BusinessAction: "LOGIN", SubjectIdentifier: "login:qa", FlowNonce: "adaptive-flow", IdempotencyKey: "adaptive-captcha",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := start.ChallengeIdentifier
+	step := start.Steps[0].StepIdentifier
+	respond := func(code string) *challengefacade.RespondChallengeResponse {
+		t.Helper()
+		res, err := service.Respond(t.Context(), id, challengefacade.RespondChallengeRequest{StepIdentifier: step, Payload: map[string]any{"captchaCode": code}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if res := respond("invalid"); res.RemainingAttemptCount != 2 || res.ProofToken != "" {
+		t.Fatal("wrong answer must count")
+	}
+	for _, audio := range []bool{false, true, false} {
+		updated, err := service.Refresh(t.Context(), id, challengefacade.RefreshChallengeRequest{StepIdentifier: step, CaptchaAudio: audio})
+		if err != nil {
+			t.Fatal(err)
+		}
+		current := updated.Steps[0]
+		hints := current.UserInterfaceHints
+		if current.RemainingAttemptCount != 2 || (hints["puzzle"] != nil) == audio || (hints["audio"] != nil) != audio {
+			t.Fatal("alternative changed retry budget or omitted requested challenge")
+		}
+	}
+	solution, _ := repo.mustSession(t, id).SessionContext["captcha.code."+step+".puzzle"].(string)
+	if res := respond("slide:" + solution); res.ChallengeState != "PASSED" || res.ProofToken == "" {
+		t.Fatal("valid slider did not finish challenge")
+	}
+}

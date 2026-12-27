@@ -143,7 +143,19 @@ export interface LoginRequest {
   deviceId?: string;
 }
 
+export interface CaptchaPuzzle {
+  id: string;
+  background: string;
+  piece: string;
+  width: number;
+  height: number;
+  size: number;
+  top: number;
+}
+
 export interface LoginCaptcha {
+  puzzle?: CaptchaPuzzle;
+  audio?: string;
   expiresAt?: string;
   numeric?: boolean;
   challengeIdentifier?: string;
@@ -152,6 +164,7 @@ export interface LoginCaptcha {
 }
 
 export interface LoginPasswordStateRequest {
+  captchaAudio?: boolean;
   loginTransactionId: string;
   userAccount: string;
   loginContextId?: string;
@@ -211,6 +224,7 @@ export interface LoginPasswordSubmitResult extends LoginPasswordState {
 }
 
 export interface LoginRegisterStateRequest {
+  captchaAudio?: boolean;
   loginTransactionId: string;
   loginContextId: string;
   userAccount: string;

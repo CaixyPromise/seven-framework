@@ -134,12 +134,12 @@ function VerificationForm({ challengeFlow: flow, currentUserAccount, onCancel, o
     return () => cancelAnimationFrame(frame);
   }, [busy]);
 
-  async function refresh() {
+  async function refresh(audio = false) {
     if (busy || controller.current) return;
     setError(undefined);
     setRefreshing(true);
     try {
-      await flow.refreshCurrentStep();
+      await flow.refreshCurrentStep(audio);
       form.resetFields();
       setEdited(false);
     } catch (err) {
@@ -200,13 +200,13 @@ function VerificationForm({ challengeFlow: flow, currentUserAccount, onCancel, o
       case 'IMAGE_CAPTCHA':
         return <ImageCaptcha expiresAt={hint('captchaExpiresAt')}
           numeric={typeof hints?.captchaNumeric === 'boolean' ? hints.captchaNumeric : undefined}
-          codeImage={hint('codeImage')} busy={busy} onRefresh={refresh} />;
+          puzzle={hints?.puzzle} audio={hint('audio')} codeImage={hint('codeImage')} busy={busy} onRefresh={refresh} />;
       case 'PASSWORD_VERIFICATION': return <PasswordForm />;
       case 'TIME_BASED_ONE_TIME_PASSWORD':
         return <OtpForm mode="totp" otpauthUrl={hint('otpauthUrl')} secret={hint('secret')} busy={busy} />;
       case 'EMAIL_ONE_TIME_PASSWORD':
         return <OtpForm mode="email" targetEmail={hint('emailMasked') || hint('targetEmail')}
-          busy={busy} needsEmail={needsEmail} sending={refreshing} cooldownSeconds={resend} onSendCode={refresh} />;
+          busy={busy} needsEmail={needsEmail} sending={refreshing} cooldownSeconds={resend} onSendCode={() => refresh()} />;
       case 'WEBAUTHN_PASSKEY_ASSERTION': return <PasskeyForm mode="assertion" busy={busy} />;
       case 'WEBAUTHN_PASSKEY_REGISTRATION': return <PasskeyForm mode="registration" busy={busy} />;
       case 'RECOVERY_CODE_VERIFICATION': return <RecoveryCodeForm />;

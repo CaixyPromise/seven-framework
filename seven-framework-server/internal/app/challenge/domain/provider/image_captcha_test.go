@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/challenge/domain"
@@ -142,4 +143,61 @@ func TestCaptchaExpiryAndBinding(t *testing.T) {
 			t.Fatal(which, err)
 		}
 	}
+}
+
+func TestAdaptivePuzzleAndAccessibleAlternative(t *testing.T) {
+	p := NewImageCaptchaChallengeStepProvider(challengeinfra.NewCaptchaService(randominfra.New(config.RandomConfig{})))
+	session := &domain.ChallengeSession{ChallengeIdentifier: "test"}
+	step := &domain.ChallengeStep{StepIdentifier: "image"}
+	key := captchaContextKey(step)
+	issue := func() {
+		t.Helper()
+		if err := p.Refresh(t.Context(), session, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verify := func(input string, want bool) {
+		t.Helper()
+		ok, err := p.Verify(t.Context(), session, step, map[string]any{"captchaCode": input})
+		if err != nil || ok != want {
+			t.Fatalf("verification got %t, want %t: %v", ok, want, err)
+		}
+	}
+	issue()
+	if step.UserInterfaceHints["puzzle"] != nil {
+		t.Fatal("premature escalation")
+	}
+	issue()
+	puzzle, ok := step.UserInterfaceHints["puzzle"].(map[string]any)
+	if !ok || puzzle["x"] != nil || puzzle["solution"] != nil || puzzle["background"] == nil || puzzle["piece"] == nil {
+		t.Fatal("bad public puzzle")
+	}
+	stale := "slide:" + valueString(session.SessionContext[key+".puzzle"])
+	issue()
+	verify(stale, false)
+	issue()
+	answer := "slide:" + valueString(session.SessionContext[key+".puzzle"])
+	code := valueString(session.SessionContext[key])
+	verify(answer, true)
+	verify(answer, false)
+	verify(code, false)
+	issue()
+	verify(valueString(session.SessionContext[key]), true)
+	step.RequestCaptchaAudio = true
+	issue()
+	if step.UserInterfaceHints["puzzle"] != nil || step.UserInterfaceHints["captchaNumeric"] != true || !strings.HasPrefix(valueString(step.UserInterfaceHints["audio"]), "data:audio/wav;base64,UklGR") {
+		t.Fatal("expected audio only with numeric challenge")
+	}
+	verify(valueString(session.SessionContext[key]), true)
+	if step.UserInterfaceHints["audio"] != nil {
+		t.Fatal("audio not consumed")
+	}
+	step.RequestCaptchaAudio = false
+	step.AttemptNumber = 1
+	session.SessionContext = nil
+	issue()
+	if step.UserInterfaceHints["puzzle"] == nil {
+		t.Fatal("no escalation on failure")
+	}
+	verify("slide:"+valueString(puzzle["id"])+":-1", false)
 }

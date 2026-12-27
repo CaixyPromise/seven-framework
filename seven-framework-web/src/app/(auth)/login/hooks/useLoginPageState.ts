@@ -220,7 +220,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
   const passwordRequest = useRef(0);
   const checkPasswordState = useCallback(async (
     userAccount: string,
-    options?: { refreshCaptcha?: boolean },
+    options?: { refreshCaptcha?: boolean; captchaAudio?: boolean },
   ) => {
     const request = ++passwordRequest.current;
     const normalizedAccount = userAccount.trim();
@@ -240,7 +240,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
         loginTransactionId: activeSession.loginTransactionId,
         loginContextId: activeSession.loginContextId || undefined,
         userAccount: normalizedAccount,
-        refreshCaptcha: options?.refreshCaptcha,
+        ...options,
       });
       if (request !== passwordRequest.current) return null;
       const nextState = response.data;
@@ -260,7 +260,7 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
             loginTransactionId: refreshedSession.loginTransactionId,
             loginContextId: refreshedSession.loginContextId,
             userAccount: normalizedAccount,
-            refreshCaptcha: options?.refreshCaptcha,
+            ...options,
           });
           if (request !== passwordRequest.current) return null;
           const refreshedState = refreshedResponse.data;
@@ -290,13 +290,13 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     replaceExpiredLoginSession,
   ]);
 
-  const refreshCaptcha = useCallback(async () => {
+  const refreshCaptcha = useCallback(async (captchaAudio = false) => {
     if (!currentAccount) {
       return;
     }
     setRefreshingCaptcha(true);
     try {
-      return !!(await checkPasswordState(currentAccount, { refreshCaptcha: true }));
+      return !!(await checkPasswordState(currentAccount, { refreshCaptcha: true, captchaAudio }));
     } finally {
       setRefreshingCaptcha(false);
     }
@@ -312,9 +312,11 @@ export function useLoginPageState(options: UseLoginPageStateOptions) {
     }
     if (result.captchaRequired && !result.totpRequired && !result.locked && request.password) {
       setErrorMessage(
-        request.captchaCode
-          ? '账号、密码或图形验证码错误，请重新输入。'
-          : '请先完成图形验证码校验。',
+        result.captcha?.puzzle
+          ? '请核对账号和密码，再完成下方拼图。'
+          : request.captchaCode
+            ? '账号、密码或验证码有误，请重试。'
+            : '请先完成验证。',
       );
     }
     applyPasswordState(result);

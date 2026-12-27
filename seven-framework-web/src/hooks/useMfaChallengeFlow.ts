@@ -124,7 +124,7 @@ export function useMfaChallengeFlow(options?: UseMfaChallengeFlowOptions) {
     setLastResponse(null);
   }
 
-  async function runStep(operation: 'refresh' | 'submit', params?: SubmitCurrentStepOptions) {
+  async function runStep(operation: 'refresh' | 'submit', params?: SubmitCurrentStepOptions, captchaAudio = false) {
     const identifier = challenge?.challengeIdentifier;
     const stepIdentifier = currentStep?.stepIdentifier;
     if (!identifier || !stepIdentifier || pending.current) return;
@@ -133,7 +133,7 @@ export function useMfaChallengeFlow(options?: UseMfaChallengeFlowOptions) {
     setBusy(true);
     try {
       if (operation === 'refresh') {
-        const { data } = await refreshChallenge(identifier, { stepIdentifier });
+        const { data } = await refreshChallenge(identifier, { stepIdentifier, captchaAudio });
         if (id !== generation.current) return;
         if (data?.challengeIdentifier !== identifier) throw new Error('刷新失败，请重试');
         setChallenge(snapshot(data));
@@ -231,7 +231,7 @@ export function useMfaChallengeFlow(options?: UseMfaChallengeFlowOptions) {
     challenge, currentStep, availableSteps, flowNonce, lastResponse, busy,
     isActive: Boolean(challenge?.challengeIdentifier),
     start, openWithPayload, switchStep, reset,
-    refreshCurrentStep: () => runStep('refresh'),
+    refreshCurrentStep: (audio = false) => runStep('refresh', undefined, audio),
     submitCurrentStep: (params: SubmitCurrentStepOptions) => runStep('submit', params),
   };
 }

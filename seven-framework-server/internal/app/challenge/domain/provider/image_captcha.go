@@ -63,7 +63,7 @@ func (p *ImageCaptchaChallengeStepProvider) issue(ctx context.Context, session *
 	}
 	risk, _ := state["riskContext"].(map[string]any)
 	ua := strings.ToLower(valueString(risk["userAgent"]))
-	numeric := strings.Contains(ua, "mobile") || strings.Contains(ua, "android") || strings.Contains(ua, "iphone")
+	numeric := step.RequestCaptchaAudio || strings.Contains(ua, "mobile") || strings.Contains(ua, "android") || strings.Contains(ua, "iphone")
 	enhanced := step.AttemptNumber > 0 || changes >= 2
 	code, img, err := p.captcha.Generate(ctx, enhanced, numeric)
 	for err == nil && code == valueString(state[key]) {
@@ -76,10 +76,36 @@ func (p *ImageCaptchaChallengeStepProvider) issue(ctx context.Context, session *
 	if session.ExpiresAt != nil && session.ExpiresAt.Before(expires) {
 		expires = *session.ExpiresAt
 	}
+	var puzzle map[string]any
+	var solution, audio string
+	if step.RequestCaptchaAudio {
+		audio, err = challengeinfra.CaptchaAudio(code)
+		if err != nil {
+			return err
+		}
+	} else if enhanced {
+		puzzle, solution, err = challengeinfra.GeneratePuzzle()
+		if err != nil {
+			// The existing enhanced image is an independently verifiable fallback.
+			countCaptcha(ctx, "puzzle_unavailable")
+		}
+	}
 	state[key] = code
+	delete(state, key+".puzzle")
+	if puzzle != nil {
+		state[key+".puzzle"] = solution
+	}
 	state[key+".binding"] = captchaBinding(session)
 	state[key+".changes"] = strconv.Itoa(changes)
 	hints := step.EnsureUserInterfaceHints()
+	delete(hints, "puzzle")
+	delete(hints, "audio")
+	if puzzle != nil {
+		hints["puzzle"] = puzzle
+	}
+	if audio != "" {
+		hints["audio"] = audio
+	}
 	hints["captchaExpiresAt"] = expires.Format(time.RFC3339Nano)
 	hints["captchaNumeric"] = numeric
 	hints["codeImage"] = img
@@ -100,6 +126,10 @@ func (p *ImageCaptchaChallengeStepProvider) Verify(ctx context.Context, session 
 	key := captchaContextKey(step)
 	expected := valueString(state[key])
 	bound := valueString(state[key+".binding"]) == captchaBinding(session)
+	solution := valueString(state[key+".puzzle"])
+	delete(state, key+".puzzle")
+	delete(step.UserInterfaceHints, "puzzle")
+	delete(step.UserInterfaceHints, "audio")
 	delete(state, key)
 	delete(state, key+".binding")
 	delete(step.UserInterfaceHints, "codeImage")
@@ -108,7 +138,8 @@ func (p *ImageCaptchaChallengeStepProvider) Verify(ctx context.Context, session 
 		countCaptcha(ctx, "expired")
 		return false, nil
 	}
-	if bound && p.captcha.Verify(expected, payloadString(payload, "captchaCode")) {
+	input := payloadString(payload, "captchaCode")
+	if bound && expected != "" && (p.captcha.Verify(expected, input) || challengeinfra.VerifyPuzzle(solution, input)) {
 		countCaptcha(ctx, "passed")
 		return true, nil
 	}

@@ -265,7 +265,7 @@ func (s *Service) GetPasswordState(ctx context.Context, request loginfacade.Pass
 	if response.CaptchaRequired {
 		var captcha *loginfacade.Captcha
 		if request.RefreshCaptcha {
-			captcha, err = s.refreshPrimaryCaptcha(ctx, snapshot, userAccount, request.RequestContext)
+			captcha, err = s.refreshPrimaryCaptcha(ctx, snapshot, userAccount, request.RequestContext, request.CaptchaAudio)
 		} else {
 			captcha, err = s.resolvePrimaryCaptcha(ctx, snapshot, userAccount, request.RequestContext)
 		}
@@ -522,7 +522,7 @@ func (s *Service) GetRegisterState(ctx context.Context, request loginfacade.Regi
 	if _, err := s.requireFormRegistrationPolicy(ctx, snapshot, request.RequestContext); err != nil {
 		return nil, err
 	}
-	captcha, err := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, request.RequestContext)
+	captcha, err := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, request.RequestContext, request.CaptchaAudio)
 	if err != nil {
 		return nil, err
 	}
@@ -545,7 +545,7 @@ func (s *Service) SendRegisterEmailCode(ctx context.Context, request loginfacade
 		return nil, err
 	}
 	if strings.TrimSpace(request.CaptchaCode) == "" {
-		captcha, captchaErr := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, request.RequestContext)
+		captcha, captchaErr := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, request.RequestContext, false)
 		if captchaErr != nil {
 			return nil, captchaErr
 		}
@@ -977,7 +977,9 @@ func captchaView(challenge *challengefacade.StartChallengeResponse) (*loginfacad
 		return nil, apperrors.Operation("图形验证码步骤不可用")
 	}
 	numeric, _ := step.UserInterfaceHints["captchaNumeric"].(bool)
+	puzzle, _ := step.UserInterfaceHints["puzzle"].(map[string]any)
 	return &loginfacade.Captcha{
+		Puzzle: puzzle, Audio: stringValue(step.UserInterfaceHints["audio"]),
 		Numeric: numeric, ExpiresAt: stringValue(step.UserInterfaceHints["captchaExpiresAt"]),
 		ChallengeIdentifier: challenge.ChallengeIdentifier,
 		StepIdentifier:      step.StepIdentifier,
@@ -985,8 +987,8 @@ func captchaView(challenge *challengefacade.StartChallengeResponse) (*loginfacad
 	}, nil
 }
 
-func (s *Service) resolveRegisterCaptcha(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*loginfacade.Captcha, error) {
-	challenge, err := s.refreshOrStartRegisterCaptchaChallenge(ctx, snapshot, userAccount, requestContext)
+func (s *Service) resolveRegisterCaptcha(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext, audio bool) (*loginfacade.Captcha, error) {
+	challenge, err := s.refreshOrStartRegisterCaptchaChallenge(ctx, snapshot, userAccount, requestContext, audio)
 	if err != nil {
 		return nil, err
 	}
@@ -1023,7 +1025,7 @@ func (s *Service) verifyPrimaryCaptcha(ctx context.Context, snapshot *domain.Int
 	if err := s.recordCaptchaFailure(ctx, userAccount, requestContext); err != nil {
 		return false, nil, err
 	}
-	captcha, err := s.refreshPrimaryCaptcha(ctx, snapshot, userAccount, requestContext)
+	captcha, err := s.refreshPrimaryCaptcha(ctx, snapshot, userAccount, requestContext, false)
 	return false, captcha, err
 }
 
@@ -1051,7 +1053,7 @@ func (s *Service) verifyRegisterCaptcha(ctx context.Context, snapshot *domain.In
 		return true, nil, nil
 	}
 	snapshot.RegisterCaptchaSatisfied = false
-	captcha, err := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, requestContext)
+	captcha, err := s.resolveRegisterCaptcha(ctx, snapshot, userAccount, requestContext, false)
 	return false, captcha, err
 }
 
@@ -1084,21 +1086,21 @@ func (s *Service) startOrReusePrimaryChallenge(ctx context.Context, snapshot *do
 	return response, nil
 }
 
-func (s *Service) refreshPrimaryCaptcha(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*loginfacade.Captcha, error) {
-	challenge, err := s.refreshOrStartPrimaryChallenge(ctx, snapshot, userAccount, requestContext)
+func (s *Service) refreshPrimaryCaptcha(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext, audio bool) (*loginfacade.Captcha, error) {
+	challenge, err := s.refreshOrStartPrimaryChallenge(ctx, snapshot, userAccount, requestContext, audio)
 	if err != nil {
 		return nil, err
 	}
 	return captchaView(challenge)
 }
 
-func (s *Service) refreshOrStartPrimaryChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*challengefacade.StartChallengeResponse, error) {
+func (s *Service) refreshOrStartPrimaryChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext, audio bool) (*challengefacade.StartChallengeResponse, error) {
 	if strings.TrimSpace(snapshot.PrimaryChallengeIdentifier) != "" {
 		challenge, err := s.challengeClient.GetChallenge(ctx, snapshot.PrimaryChallengeIdentifier)
 		if err == nil && challenge != nil && challenge.ChallengeState == "PENDING" {
 			stepIdentifier := findStepIdentifier(challenge, "IMAGE_CAPTCHA")
 			if stepIdentifier != "" {
-				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.PrimaryChallengeIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier})
+				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.PrimaryChallengeIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier, CaptchaAudio: audio})
 				if refreshErr != nil {
 					return nil, refreshErr
 				}
@@ -1142,13 +1144,13 @@ func (s *Service) startOrReuseRegisterCaptchaChallenge(ctx context.Context, snap
 	return response, nil
 }
 
-func (s *Service) refreshOrStartRegisterCaptchaChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext) (*challengefacade.StartChallengeResponse, error) {
+func (s *Service) refreshOrStartRegisterCaptchaChallenge(ctx context.Context, snapshot *domain.InteractionSnapshot, userAccount string, requestContext *loginfacade.RequestContext, audio bool) (*challengefacade.StartChallengeResponse, error) {
 	if strings.TrimSpace(snapshot.RegisterCaptchaIdentifier) != "" {
 		challenge, err := s.challengeClient.GetChallenge(ctx, snapshot.RegisterCaptchaIdentifier)
 		if err == nil && challenge != nil && challenge.ChallengeState == "PENDING" {
 			stepIdentifier := findStepIdentifier(challenge, "IMAGE_CAPTCHA")
 			if stepIdentifier != "" {
-				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.RegisterCaptchaIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier})
+				refreshed, refreshErr := s.challengeClient.Refresh(ctx, snapshot.RegisterCaptchaIdentifier, challengefacade.RefreshChallengeRequest{StepIdentifier: stepIdentifier, CaptchaAudio: audio})
 				if refreshErr != nil {
 					return nil, refreshErr
 				}

@@ -42,7 +42,7 @@ interface PasswordPanelProps {
   }) => void | Promise<void>;
   onPasskeyLogin: (userAccount: string) => void | Promise<void>;
   onExternalLogin: (method: PlatformLoginMethod) => void | Promise<void>;
-  onRefreshCaptcha: () => void | Promise<boolean | undefined>;
+  onRefreshCaptcha: (audio?: boolean) => void | Promise<boolean | undefined>;
   onRegisterClick: (userAccount?: string) => void;
 }
 
@@ -217,7 +217,7 @@ export default function PasswordPanel(props: PasswordPanelProps) {
       ) : null}
 
       {passwordLoginEnabled && captchaRequired ? (
-        <ImageCaptcha codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
+        <ImageCaptcha puzzle={captcha?.puzzle} audio={captcha?.audio} codeImage={captcha?.imageBase64} expiresAt={captcha?.expiresAt}
               numeric={captcha?.numeric} busy={refreshingCaptcha || checkingPasswordState || submittingPassword} onRefresh={onRefreshCaptcha} />
       ) : null}
 
