@@ -1201,3 +1201,26 @@ func containsString(values []string, target string) bool {
 	}
 	return false
 }
+
+func TestConsoleCallbackRequiresExplicitOrigin(t *testing.T) {
+	t.Setenv("SEVEN_PROFILE", "test")
+	t.Setenv("SSO_FRONTENDLOGINURL", "")
+	for _, tc := range []struct{ login, want string }{
+		{"", ""},
+		{"https://Example.org:443/login?next=/settings#signin", "https://example.org/oidc/callback/authorization-console"},
+		{"http://[::1]:5481/login", "http://[::1]:5481/oidc/callback/authorization-console"},
+		{"https://console.example.org:9443/login", "https://console.example.org:9443/oidc/callback/authorization-console"},
+	} {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "application.yaml"), "sso:\n  frontendLoginUrl: '"+tc.login+"'\n")
+		cfg, err := Load(dir)
+		if err != nil || cfg.SSO.ConsoleCallback != tc.want || cfg.SSO.FrontendLoginURL == "" {
+			t.Fatalf("login %q callback=%q err=%v", tc.login, cfg.SSO.ConsoleCallback, err)
+		}
+	}
+	for _, bad := range []string{"/login", "https://*.example.org/login", "https://user@example.org/login", "https://example.org:70000", "ftp://example.org"} {
+		if _, err := consoleCallback(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}

@@ -20,12 +20,12 @@ import (
 type fields = map[string]any
 
 type session struct {
-	t                         *testing.T
-	api, device, token, setup string
+	t                                 *testing.T
+	api, origin, device, token, setup string
 }
 
-func verifyAccounts(t *testing.T, api string) {
-	setup := session{t: t, api: api, device: rand.Text()}
+func verifyAccounts(t *testing.T, api, origin string) {
+	setup := session{t: t, api: api, origin: origin, device: rand.Text()}
 	for key, want := range map[string]string{"title": "Seven Framework", "shortTitle": "Seven", "themePrimaryColor": "blue"} {
 		item := setup.call("/config-client/SEVEN_FRONTEND_METADATA."+key, nil)
 		if item["value"] != want {
@@ -43,7 +43,7 @@ func verifyAccounts(t *testing.T, api string) {
 	ownerID := setup.required(owner, "id")
 	t.Log("owner initialized")
 
-	admin := session{t: t, api: api, device: rand.Text()}
+	admin := session{t: t, api: api, origin: origin, device: rand.Text()}
 	admin.login("smokeowner", ownerPassword)
 	if admin.identity("smokeowner") != ownerID {
 		t.Fatal("owner ID changed after login")
@@ -54,7 +54,7 @@ func verifyAccounts(t *testing.T, api string) {
 	})
 	t.Log("second user created without email")
 
-	member := session{t: t, api: api, device: rand.Text()}
+	member := session{t: t, api: api, origin: origin, device: rand.Text()}
 	member.login("smokemember", memberPassword)
 	memberID := member.identity("smokemember")
 	if memberID == ownerID || admin.identity("smokeowner") != ownerID {
@@ -87,7 +87,7 @@ func (s session) identity(username string) string {
 // access token for each login. Never reuse the owner's bootstrap token.
 func (s *session) login(username, password string) {
 	const client = "authorization-console"
-	const redirect = "http://127.0.0.1:5291/oidc/callback/authorization-console"
+	redirect := s.origin + "/oidc/callback/authorization-console"
 	state, verifier := rand.Text(), rand.Text()+rand.Text()
 	sum := sha256.Sum256([]byte(verifier))
 	query := url.Values{
@@ -151,7 +151,7 @@ func (s session) expect(path string, input any, code int, headers map[string]str
 		req.Header.Set(key, value)
 	}
 	req.Header.Set("Content-Type", contentType)
-	req.Header.Set("Origin", "http://127.0.0.1:5177")
+	req.Header.Set("Origin", s.origin)
 	req.Header.Set("X-Device-Id", s.device)
 	if s.token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.token)

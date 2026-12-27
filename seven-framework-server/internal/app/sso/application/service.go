@@ -635,6 +635,17 @@ func (s *Service) BootstrapFirstPartySession(ctx context.Context, command ssofac
 	if err != nil {
 		return nil, err
 	}
+	if callback := command.ConsoleCallback; client.ClientID == "authorization-console" && callback != "" && !s.isRedirectAllowed(client, callback) {
+		if err := validateRedirectURIForClient(callback, s.redirectValidationProfile()); err != nil {
+			return nil, err
+		}
+		if len(client.RedirectURIs) >= clientRedirectURIInputMax {
+			return nil, apperrors.Params("登录回调地址数量已达上限")
+		}
+		if err := s.repository.InsertConsoleRedirect(ctx, callback, command.UserID); err != nil {
+			return nil, err
+		}
+	}
 	now := time.Now().UTC()
 	loginMethod, externalProviderCode, externalIdentityID, acr, amr, sourceErr := normalizeSessionSource(
 		command.LoginMethod,

@@ -50,6 +50,7 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, erro
 	service := setupapp.NewService(
 		setupapp.Settings{
 			Setup:              deps.Config.Setup,
+			ConsoleCallback:    deps.Config.SSO.ConsoleCallback,
 			LoginEnabled:       deps.Config.Login.Enabled,
 			SSOFrontendPrimary: deps.Config.SSO.FrontendPrimaryEnabled,
 			AppVersion:         "dev",

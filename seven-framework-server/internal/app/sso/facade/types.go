@@ -62,6 +62,7 @@ type AuthenticationCompletionResult struct {
 }
 
 type BootstrapSessionCommand struct {
+	ConsoleCallback      string          `json:"-"` // Setup only, from trusted server configuration.
 	UserID               int64           `json:"userId"`
 	ClientID             string          `json:"clientId,omitempty"`
 	PlatformCode         string          `json:"platformCode,omitempty"`

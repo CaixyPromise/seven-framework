@@ -1815,3 +1815,24 @@ func boolToInt(value bool) int {
 	}
 	return 0
 }
+
+// InsertConsoleRedirect joins the owner transaction. Never reactivate a disabled binding.
+func (r *Repository) InsertConsoleRedirect(ctx context.Context, callback string, actorID int64) error {
+	exec := store.SQLXFromContext(ctx)
+	if exec == nil {
+		return fmt.Errorf("console redirect requires the setup transaction")
+	}
+	const query = `INSERT INTO sys_sso_client_redirect_uri
+ (clientId,redirectUri,status,creatorId,updaterId,isDeleted)
+ SELECT 'authorization-console',?,0,?,?,0
+ WHERE NOT EXISTS (SELECT 1 FROM sys_sso_client_redirect_uri
+ WHERE clientId='authorization-console' AND redirectUri=? AND isDeleted=0)`
+	result, err := exec.ExecContext(ctx, r.rebind(exec, query), callback, actorID, actorID, callback)
+	if err != nil {
+		return fmt.Errorf("register console redirect: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("console redirect already reserved")
+	}
+	return nil
+}

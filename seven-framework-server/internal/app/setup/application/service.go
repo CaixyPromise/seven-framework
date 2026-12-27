@@ -26,6 +26,7 @@ type StateStore interface {
 }
 
 type Settings struct {
+	ConsoleCallback    string
 	Setup              config.SetupConfig
 	LoginEnabled       bool
 	SSOFrontendPrimary bool
@@ -189,9 +190,10 @@ func (s *Service) CreateOwner(ctx context.Context, request setupfacade.SetupOwne
 			return err
 		}
 		bootstrapped, err := s.ssoBootstrap.BootstrapFirstPartySession(txCtx, ssofacade.BootstrapSessionCommand{
-			UserID:         created.UserID,
-			ClientID:       strings.TrimSpace(s.settings.Setup.BootstrapClientID),
-			RequestContext: requestContext,
+			ConsoleCallback: s.settings.ConsoleCallback,
+			UserID:          created.UserID,
+			ClientID:        strings.TrimSpace(s.settings.Setup.BootstrapClientID),
+			RequestContext:  requestContext,
 		})
 		if err != nil {
 			return err

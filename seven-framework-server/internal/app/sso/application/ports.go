@@ -21,6 +21,7 @@ type SessionRepository interface {
 	InsertClient(context.Context, *domain.Client, int64) error
 	UpdateClient(context.Context, *domain.Client, int64) error
 	UpdateClientStatus(context.Context, string, int, int64, time.Time) (bool, error)
+	InsertConsoleRedirect(context.Context, string, int64) error
 	ReplaceClientRedirectURIs(context.Context, string, []domain.ClientRedirectURI, int64, time.Time) error
 	ListClientRedirectURIs(context.Context, string) ([]domain.ClientRedirectURI, error)
 	ListClientSecrets(context.Context, string) ([]domain.ClientSecretSummary, error)

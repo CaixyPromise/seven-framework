@@ -257,6 +257,7 @@ type ExternalLoginConfig struct {
 }
 
 type SSOConfig struct {
+	ConsoleCallback            string                 `mapstructure:"-" json:"-"`
 	Enabled                    bool                   `mapstructure:"enabled"`
 	Issuer                     string                 `mapstructure:"issuer"`
 	BaseURL                    string                 `mapstructure:"baseUrl"`
@@ -906,6 +907,14 @@ func Load(configDir string) (Config, error) {
 		return Config{}, fmt.Errorf("unmarshal config: %w", err)
 	}
 
+	// Only explicit configuration may add a redirect at owner creation.
+	if strings.TrimSpace(cfg.SSO.FrontendLoginURL) != "" {
+		callback, err := consoleCallback(cfg.SSO.FrontendLoginURL)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.SSO.ConsoleCallback = callback
+	}
 	cfg.Profile = profile
 	cfg.LoadedFiles = loadedFiles
 	if strings.TrimSpace(cfg.Server.ContextPath) == "" {
@@ -1207,7 +1216,7 @@ func setDefaults(loader *viper.Viper) {
 	loader.SetDefault("sso.baseUrl", "")
 	loader.SetDefault("sso.defaultFirstPartyClientId", "authorization-console")
 	loader.SetDefault("sso.frontendPrimaryEnabled", true)
-	loader.SetDefault("sso.frontendLoginUrl", "http://127.0.0.1:5177/login")
+	loader.SetDefault("sso.frontendLoginUrl", "") // normalize supplies the runtime fallback only
 	loader.SetDefault("sso.resourceServerEnabled", true)
 	loader.SetDefault("sso.loginTransactionTtlSeconds", 300)
 	loader.SetDefault("sso.sessionIdleTimeoutSeconds", 1800)
@@ -2548,6 +2557,31 @@ func (c Config) Address() string {
 
 func (c Config) ContextPath() string {
 	return c.Server.ContextPath
+}
+
+func consoleCallback(raw string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "*%") || strings.HasSuffix(u.Host, ":") {
+		return "", errors.New("invalid sso.frontendLoginUrl origin")
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return "", errors.New("invalid sso.frontendLoginUrl port")
+		}
+		port = strconv.Itoa(int(n))
+	}
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return u.Scheme + "://" + host + "/oidc/callback/authorization-console", nil
 }
 
 func (c Config) ExternalBaseURL() string {
