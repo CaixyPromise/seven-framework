@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"go.opentelemetry.io/otel"
 	"sort"
 	"strings"
 	"time"
@@ -213,6 +214,9 @@ WHERE id = ? AND status = ? AND statusVersion = ? AND isDeleted = 0`),
 }
 
 func (r *Repository) QueryAdminUsers(ctx context.Context, query domain.AdminUserQuery) ([]domain.AdminUserRecord, int64, error) {
+	ctx, span := otel.Tracer("seven.sql").Start(ctx, "db.users.query")
+	defer span.End()
+
 	if r == nil || r.db == nil {
 		return nil, 0, nil
 	}

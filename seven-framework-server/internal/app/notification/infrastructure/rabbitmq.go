@@ -105,12 +105,19 @@ func (r *RabbitMQ) PublishDispatch(ctx context.Context, message domain.DeliveryM
 	if !r.Enabled() {
 		return nil
 	}
-	return r.client.PublishJSON(ctx, r.topology.exchange, r.topology.routingKey, message.MessageID, message, 0)
+	opts := rabbitinfra.PublishOptions{Exchange: r.topology.exchange, RoutingKey: r.topology.routingKey, MessageID: message.MessageID, Payload: message}
+	if message.TraceParent != "" {
+		opts.Headers = map[string]any{"traceparent": message.TraceParent}
+	}
+	return r.client.Publish(ctx, opts)
 }
 
 func (r *RabbitMQ) ConsumeDispatch(ctx context.Context, consumer string, handler func(context.Context, domain.DeliveryMessage) error) error {
 	return rabbitinfra.ConsumeJSON(ctx, r.client, r.topology.queue, consumer, func(ctx context.Context, delivery rabbitinfra.Delivery[domain.DeliveryMessage]) error {
 		message := delivery.Message
+		if tp, ok := delivery.Headers["traceparent"].(string); ok && message.TraceParent == "" {
+			message.TraceParent = tp
+		}
 		message.MessageID = normalizeDeliveryMessageID(message.MessageID, delivery.MessageID, delivery.Body)
 		if message.ScopeID = strings.TrimSpace(message.ScopeID); message.ScopeID == "" {
 			// Only the legacy local queue may contain a message produced before

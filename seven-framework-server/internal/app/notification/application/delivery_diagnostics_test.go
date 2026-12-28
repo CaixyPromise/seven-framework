@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
+
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/notification/domain"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/notification/facade"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/stepup"
@@ -74,7 +76,8 @@ func TestDeliveryDiagnosticsKeepsListContentFreeAndAuditsSensitiveRead(t *testin
 	}
 }
 
-func TestChallengeOTPNeverUsesNormalDeliveryContentAndExpiresBeforeDispatch(t *testing.T) {
+func otpDeliveryFixture(t *testing.T) (*Service, *externalTestRepository) {
+	t.Helper()
 	repo := newExternalTestRepository()
 	repo.channels["otp-email"] = &domain.Channel{
 		ID: 1, ChannelCode: "otp-email", ChannelName: "OTP email", ChannelType: domain.ChannelTypeEmail,
@@ -90,6 +93,41 @@ func TestChallengeOTPNeverUsesNormalDeliveryContentAndExpiresBeforeDispatch(t *t
 		ChannelCode: "otp-email", TemplateCode: "otp-template", Enabled: true, MaxRetry: 2,
 	}
 	service := newExternalTestService(t, repo, nil)
+	return service, repo
+}
+func TestSupersededChallengeCannotBeDispatchedOrRetried(t *testing.T) {
+	service, repo := otpDeliveryFixture(t)
+	version := xcontext.EmailAttempt{Session: "session", Step: "step", Version: "old-version"}
+	ctx := xcontext.WithEmailAttempt(t.Context(), version)
+	if err := service.EnqueueChallengeOTP(ctx, facade.ChallengeOTPRequest{ToEmail: "member@example.test", Code: "341729", Scene: "LOGIN_UNLOCK", TTL: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	service.EmailGuard = func(_ context.Context, got xcontext.EmailAttempt) (bool, error) {
+		if got != version {
+			t.Fatal("incorrect step version")
+		}
+		return false, nil
+	}
+	for _, event := range repo.outbox {
+		if strings.Contains(event.Payload, version.Version) || strings.Contains(event.Payload, "341729") {
+			t.Fatal("secret in queue")
+		}
+	}
+	if len(repo.deliveries) != 1 {
+		t.Fatal("expected one delivery")
+	}
+	for id := range repo.deliveries {
+		if err := service.dispatch(t.Context(), id); err == nil || !isDeliveryAsyncHandled(err) {
+			t.Fatalf("dispatch=%v", err)
+		}
+		d := repo.deliveries[id]
+		if d.LastError != "OTP_SUPERSEDED" || d.CanRetryMail() || d.Status != domain.DeliveryStatusFailed {
+			t.Fatal("stale OTP was not stopped")
+		}
+	}
+}
+func TestChallengeOTPNeverUsesNormalDeliveryContentAndExpiresBeforeDispatch(t *testing.T) {
+	service, repo := otpDeliveryFixture(t)
 	if err := service.EnqueueChallengeOTP(context.Background(), facade.ChallengeOTPRequest{
 		ToEmail: "member@example.com", Code: "493281", Scene: "RESET_PASSWORD", TTL: time.Minute,
 	}); err != nil {

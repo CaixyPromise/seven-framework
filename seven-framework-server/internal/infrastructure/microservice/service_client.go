@@ -140,6 +140,7 @@ func (c *HTTPServiceClient) Do(ctx context.Context, request ServiceRequest) (*Se
 		ctx, span = c.prepareTracePropagation(ctx, &request, failures)
 		defer endClientSpan(span, failures)
 	}
+	discoveryStart := time.Now()
 	instances := append([]ServiceInstance(nil), request.ResolvedInstances...)
 	if len(instances) == 0 {
 		if isNilDependency(c.resolver) {
@@ -160,6 +161,7 @@ func (c *HTTPServiceClient) Do(ctx context.Context, request ServiceRequest) (*Se
 			instances[index].dialIP = addresses[0].String()
 		}
 	}
+	clientTiming(span, failures, "discovery", discoveryStart, 0, 0)
 	canRetry := request.Method == http.MethodGet || request.ReplaySafe
 	attempts := 1
 	if canRetry {
@@ -177,7 +179,13 @@ func (c *HTTPServiceClient) Do(ctx context.Context, request ServiceRequest) (*Se
 			return nil, selectErr
 		}
 		excluded[instance.IdentityKey()] = struct{}{}
+		started := time.Now()
 		response, retry, requestErr := c.doOnce(ctx, instance, request)
+		status := 0
+		if response != nil {
+			status = response.StatusCode
+		}
+		clientTiming(span, failures, "http.attempt", started, attempt+1, status)
 		lastResponse, lastErr = response, requestErr
 		if !retry || attempt+1 == attempts || ctx.Err() != nil {
 			completeClientSpan(span, response, requestErr, failures)
@@ -258,14 +266,10 @@ func (c *HTTPServiceClient) prepareTracePropagation(ctx context.Context, request
 	propagation.TraceContext{}.Inject(next, propagation.HeaderCarrier(candidateHeader))
 	candidateHeader.Set(xcontext.TraceIDHeader, traceID)
 
-	route := request.Path
-	if parsed, parseErr := url.Parse(request.Path); parseErr == nil {
-		route = parsed.Path
-	}
 	operation = "client_span_attributes"
 	span.SetAttributes(
 		attribute.String("http.request.method", request.Method),
-		attribute.String("http.route", route),
+
 		attribute.String("server.address", request.ServiceName),
 	)
 	request.Header = candidateHeader
@@ -434,4 +438,16 @@ func pinnedDialTargetFromContext(ctx context.Context) (string, bool) {
 func retryableNetworkError(err error) bool {
 	var networkErr net.Error
 	return errors.As(err, &networkErr)
+}
+
+func clientTiming(span oteltrace.Span, failures *traceFailureReporter, name string, start time.Time, attempt, status int) {
+	if span == nil {
+		return
+	}
+	defer func() {
+		if recover() != nil {
+			failures.warn("client_span_event")
+		}
+	}()
+	span.AddEvent(name, oteltrace.WithAttributes(attribute.Int64("duration_us", time.Since(start).Microseconds()), attribute.Int("attempt", attempt), attribute.Int("http.response.status_code", status)))
 }

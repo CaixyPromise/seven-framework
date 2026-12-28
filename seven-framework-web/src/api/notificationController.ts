@@ -515,3 +515,16 @@ export async function testStaticConnection(body: StaticConnectionTestRequest) {
     '测试受控 HTTP 连接失败',
   );
 }
+
+export function getDeliveryOverview() {
+  return request<ApiResponse<{ waiting: number; sending: number; failed: number; unknown: number }>>(
+    `${BASE}/deliveries/summary`,
+  ).then((response) => unwrap(response, '暂时无法获取投递统计'));
+}
+
+export async function retryDelivery(item: NotificationDelivery) {
+  return unwrap(await request<ApiResponse<boolean>>(
+    `${BASE}/deliveries/${encodeURIComponent(item.deliveryId)}/retry`,
+    { method: 'POST', data: { attempt: item.retryCount } },
+  ), '暂时无法重试');
+}

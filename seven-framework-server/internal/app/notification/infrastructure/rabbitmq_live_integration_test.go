@@ -277,7 +277,7 @@ func g43RabbitMQConfig() config.RabbitMQConfig {
 	return config.RabbitMQConfig{
 		Enabled:  true,
 		Host:     g43EnvOrDefault("SEVEN_RABBITMQ_HOST", "127.0.0.1"),
-		Port:     5672,
+		Port:     g43EnvIntOrDefault("SEVEN_RABBITMQ_PORT", 5672),
 		Username: g43EnvOrDefault("SEVEN_RABBITMQ_USERNAME", "guest"),
 		Password: g43EnvOrDefault("SEVEN_RABBITMQ_PASSWORD", "guest"),
 		VHost:    g43EnvOrDefault("SEVEN_RABBITMQ_VHOST", g43RabbitMQIntegrationVHost),

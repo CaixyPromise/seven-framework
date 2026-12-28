@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/buildinfo"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -40,6 +41,8 @@ type HealthSnapshot struct {
 	Tracing struct {
 		Enabled        bool   `json:"enabled"`
 		ServiceName    string `json:"serviceName"`
+		LastSuccess    int64  `json:"lastSuccess,omitempty"`
+		LastFailure    int64  `json:"lastFailure,omitempty"`
 		OTLPConfigured bool   `json:"otlpConfigured"`
 	} `json:"tracing"`
 	Pprof struct {
@@ -61,6 +64,7 @@ type Manager interface {
 }
 
 type manager struct {
+	exports       exportHealth
 	cfg           config.ObservabilityConfig
 	logger        *zap.Logger
 	recorder      *metrics.Recorder
@@ -89,7 +93,7 @@ func New(cfg config.ObservabilityConfig, log *zap.Logger, datasourceDB *sql.DB, 
 		mgr.promHandler = promhttp.HandlerFor(recorder.Registry(), promhttp.HandlerOpts{})
 	}
 
-	resourceAttrs := resource.NewSchemaless(attribute.String("service.name", cfg.Tracing.ServiceName))
+	resourceAttrs := resource.NewSchemaless(attribute.String("service.name", cfg.Tracing.ServiceName), attribute.String("service.version", buildinfo.Version))
 	traceOptions := []sdktrace.TracerProviderOption{sdktrace.WithResource(resourceAttrs)}
 	traceSampler := sdktrace.Sampler(sdktrace.NeverSample())
 	if cfg.Enabled && cfg.Tracing.Enabled && cfg.Tracing.OTLPEndpoint != "" {
@@ -102,8 +106,12 @@ func New(cfg config.ObservabilityConfig, log *zap.Logger, datasourceDB *sql.DB, 
 		}
 		traceExporter, exportErr := otlptracehttp.New(context.Background(), exporterOptions...)
 		if exportErr == nil {
-			traceOptions = append(traceOptions, sdktrace.WithBatcher(traceExporter))
-			traceSampler = sdktrace.ParentBased(sdktrace.AlwaysSample())
+			traceOptions = append(traceOptions, sdktrace.WithBatcher(&trackedExporter{traceExporter, &mgr.exports}))
+			ratio := 1.0
+			if v := cfg.Tracing.SampleRatio; v != nil {
+				ratio = max(0, min(1, *v))
+			}
+			traceSampler = sdktrace.ParentBased(sdktrace.TraceIDRatioBased(ratio))
 		} else if log != nil {
 			log.Warn("initialize OTLP trace exporter failed; local trace correlation remains enabled",
 				zap.Error(exportErr),
@@ -211,6 +219,8 @@ func (m *manager) Health() HealthSnapshot {
 	}
 	snapshot.Prometheus.Enabled = m.cfg.Prometheus.Enabled
 	snapshot.Prometheus.Path = m.cfg.Prometheus.Path
+	snapshot.Tracing.LastSuccess = m.exports.ok.Load()
+	snapshot.Tracing.LastFailure = m.exports.failed.Load()
 	snapshot.Tracing.Enabled = m.cfg.Tracing.Enabled
 	snapshot.Tracing.ServiceName = m.cfg.Tracing.ServiceName
 	snapshot.Tracing.OTLPConfigured = strings.TrimSpace(m.cfg.Tracing.OTLPEndpoint) != ""
@@ -233,7 +243,7 @@ func (m *manager) httpMetricsMiddleware() app.HandlerFunc {
 		if m.recorder != nil {
 			path := c.FullPath()
 			if path == "" {
-				path = string(c.Path())
+				path = "unmatched"
 			}
 			m.recorder.RecordHTTPRequest(string(c.Method()), path, c.Response.StatusCode(), time.Since(startedAt))
 		}

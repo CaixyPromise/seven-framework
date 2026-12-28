@@ -153,6 +153,16 @@ func deliveryFailureSummary(status, raw string) (string, string) {
 	if strings.TrimSpace(raw) == "" {
 		return "", ""
 	}
+	switch raw {
+	case "SMTP_TEMPORARY":
+		return raw, "邮件服务暂时不可用"
+	case "SMTP_REJECTED":
+		return raw, "请检查邮件配置和收件地址"
+	case "SMTP_UNKNOWN", "SMTP_INTERRUPTED":
+		return raw, "请核对邮件是否已发出"
+	case "OTP_SUPERSEDED", "OTP_INVALID":
+		return raw, "验证码已失效"
+	}
 	value := strings.ToLower(strings.TrimSpace(raw))
 	switch {
 	case strings.Contains(value, "timeout"), strings.Contains(value, "deadline"):

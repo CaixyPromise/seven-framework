@@ -10,6 +10,7 @@ import (
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
 	"github.com/cloudwego/hertz/pkg/app"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
@@ -63,12 +64,9 @@ func Middleware(tracer oteltrace.Tracer, propagator propagation.TextMapPropagato
 				parentSpanContext, _ = spanContextFromContext(parent, failures, "server_legacy_parent_context")
 			}
 		}
-		routeName := string(c.Path())
-		if routeName == "" {
-			routeName = c.FullPath()
-		}
-		if routeName == "" {
-			routeName = string(c.Request.URI().Path())
+		routeName := string(c.Method())
+		if path := c.FullPath(); path != "" {
+			routeName += " " + path
 		}
 		span := startServerSpan(tracer, parent, routeName, failures)
 		spanContext, spanOK := spanContextFromSpan(span, failures, "server_span_context")
@@ -102,10 +100,25 @@ func Middleware(tracer oteltrace.Tracer, propagator propagation.TextMapPropagato
 		c.Set(xcontext.TraceIDKey, traceID)
 		c.Header(xcontext.TraceIDHeader, traceID)
 
+		if span != nil {
+			func() {
+				defer func() {
+					if recover() != nil {
+						failures.record("server_span_status")
+					}
+				}()
+				if path := c.FullPath(); path != "" {
+					span.SetName(string(c.Method()) + " " + path)
+				}
+				if c.Response.StatusCode() >= 500 {
+					span.SetStatus(codes.Error, "")
+				}
+			}()
+		}
 		setServerSpanAttributes(span, failures,
-			attribute.String("http.method", string(c.Method())),
+			attribute.String("http.request.method", string(c.Method())),
 			attribute.String("http.route", c.FullPath()),
-			attribute.Int("http.status_code", c.Response.StatusCode()),
+			attribute.Int("http.response.status_code", c.Response.StatusCode()),
 			attribute.Int64("http.server_duration_ms", time.Since(startedAt).Milliseconds()),
 		)
 	}

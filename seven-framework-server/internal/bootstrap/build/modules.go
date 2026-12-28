@@ -53,7 +53,7 @@ func Modules(deps bootstrapruntime.ModuleDeps) ([]core.Module, error) {
 	userModule.BindCredentialFacade(credentialFacade)
 	modules = append(modules, userModule)
 
-	notificationModule, notificationFacade, err := notification.Install(deps, notification.Dependencies{Audiences: userFacades.NotificationAudience})
+	notificationModule, notificationFacade, err := notification.Install(deps, notification.Dependencies{EmailGuard: challenge.EmailGuard(deps.Infra.CacheMgr), Audiences: userFacades.NotificationAudience})
 	if err != nil {
 		return nil, err
 	}

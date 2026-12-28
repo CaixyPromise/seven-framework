@@ -43,6 +43,7 @@ type Module struct {
 // Dependencies are explicit cross-module API ports. The notification module
 // never imports another module's application or infrastructure package.
 type Dependencies struct {
+	EmailGuard               func(context.Context, xcontext.EmailAttempt) (bool, error)
 	Audiences                notificationapp.AudienceResolver
 	DisableBackgroundWorkers bool
 	// OutboundGuard is an explicit composition-time override for an isolated
@@ -103,6 +104,7 @@ func Install(deps bootstrapruntime.ModuleDeps, options ...Dependencies) (*Module
 		broker,
 		deps.IDGen,
 	)
+	service.EmailGuard = dependencies.EmailGuard
 	service.SetLogger(deps.Logger)
 	service.SetScopeID(scopeID)
 	service.BindAudienceResolver(dependencies.Audiences)
@@ -115,7 +117,7 @@ func Install(deps bootstrapruntime.ModuleDeps, options ...Dependencies) (*Module
 	}
 	service.BindInboxRealtime(realtime)
 	if !dependencies.DisableBackgroundWorkers && deps.Infra.Jobs != nil {
-		if err := deps.Infra.Jobs.Register(notificationjob.NewOutboxRelayJob(service, 5000, 50)); err != nil {
+		if err := deps.Infra.Jobs.Register(notificationjob.NewOutboxRelayJob(service, 1000, 50)); err != nil {
 			return nil, nil, err
 		}
 		if err := deps.Infra.Jobs.Register(notificationjob.NewInboxExpiryJob(service, 5000, 50)); err != nil {
@@ -270,6 +272,8 @@ func (m *Module) Mount(engine route.IRouter) {
 	engine.GET("/notification/scene-definitions/:sceneCode", m.wrapPermission("system:notification:scene:list", m.handler.GetSceneDefinition))
 	engine.POST("/notification/scene-revisions/:revisionId/publish", m.wrapPermission("system:notification:scene:edit", m.wrapOperation(m.templateOperationLogSpec(adminfacade.OperationTypeConfigUpdate, "发布通知场景版本", "PUBLISH", "/notification/scene-revisions/:revisionId/publish"), m.handler.PublishSceneRevision)))
 	engine.POST("/notification/scene-revisions/:revisionId", m.wrapPermission("system:notification:scene:edit", m.wrapOperation(m.templateOperationLogSpec(adminfacade.OperationTypeConfigUpdate, "保存通知场景草稿", "SAVE_DRAFT", "/notification/scene-revisions/:revisionId"), m.handler.SaveSceneRevisionDraft)))
+	engine.GET("/notification/deliveries/summary", m.wrapPermission("system:notification:delivery:list", m.handler.DeliveryOverview))
+	engine.POST("/notification/deliveries/:deliveryId/retry", m.wrapPermission("system:notification:delivery:list", m.wrapPermission("system:notification:channel:edit", m.wrapOperation(adminfacade.OperationLogSpec{Operation: adminfacade.OperationTypeConfigUpdate, Description: "重试邮件投递"}, m.handler.RetryMail))))
 	engine.GET("/notification/deliveries", m.wrapPermission("system:notification:delivery:list", m.handler.ListDeliveries))
 	// The handler performs the general and tier-specific capability checks so a
 	// denied attempt can be recorded in the dedicated content-free audit trail.

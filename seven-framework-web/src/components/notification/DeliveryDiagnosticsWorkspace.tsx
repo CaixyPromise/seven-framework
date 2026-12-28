@@ -1,17 +1,30 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Form, Input, Modal, Select, Tag, Typography } from 'antd';
+import { App, Popconfirm, Space, Alert, Button, Form, Input, Modal, Select, Tag, Typography } from 'antd';
 import { ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import {
-  listNotificationDeliveries,
+  listNotificationDeliveries, retryDelivery,
   readNotificationDeliveryDiagnosticContent,
   type DeliveryDiagnosticContent,
   type DeliveryDiagnosticContentRequest,
   type NotificationDelivery,
 } from '@/api/notificationController';
+import { usePermissionFlags } from '@/hooks/auth';
+import { ADMIN_PERMISSIONS } from '@/lib/auth/permissionCodes';
 import { useAuthStore } from '@/store/auth';
+
+function traceLink(id?: string) {
+  const base = import.meta.env.VITE_TRACE_VIEWER_URL;
+  if (!base || !id || !/^[a-f0-9]{32}$/.test(id)) return undefined;
+  try {
+    const url = new URL(base);
+    if (url.protocol !== 'https:' || url.username || url.password) return undefined;
+    url.pathname = url.pathname.replace(/\/$/, '') + '/' + id;
+    return url.href;
+  } catch { return undefined; }
+}
 
 const DELIVERY_STATUS_META: Record<string, { label: string; color: string }> = {
   PENDING: { label: '待发送', color: 'blue' },
@@ -37,7 +50,19 @@ type DiagnosticFormValues = DeliveryDiagnosticContentRequest;
  * directly for one selected row, kept in component state only, then removed
  * on close or when the signed-in account changes.
  */
-export function DeliveryDiagnosticsWorkspace({ canDiagnose }: { canDiagnose: boolean }) {
+export function DeliveryDiagnosticsWorkspace({ canDiagnose, canRetry = false }: { canDiagnose: boolean; canRetry?: boolean }) {
+  const initialStatus = new URLSearchParams(window.location.search).get('status') || '';
+  const { message } = App.useApp();
+  const { logs } = usePermissionFlags({ logs: ADMIN_PERMISSIONS.RUNTIME_LOG_VIEW });
+  const retry = useCallback(async (item: NotificationDelivery) => {
+    try {
+      await retryDelivery(item);
+      message.success('已安排重新发送');
+      await actionRef.current?.reload();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '暂时无法重试');
+    }
+  }, [message]);
   const actionRef = useRef<ActionType>(undefined);
   const accountID = useAuthStore((state) => state.user?.id);
   const [form] = Form.useForm<DiagnosticFormValues>();
@@ -55,10 +80,9 @@ export function DeliveryDiagnosticsWorkspace({ canDiagnose }: { canDiagnose: boo
 
   const close = useCallback(() => {
     clearContent();
-    form.resetFields();
     setSelected(null);
     setOpen(false);
-  }, [clearContent, form]);
+  }, [clearContent]);
 
   // An account switch must not leave the previous account's plaintext in an
   // open modal or a component-held state value.
@@ -76,37 +100,57 @@ export function DeliveryDiagnosticsWorkspace({ canDiagnose }: { canDiagnose: boo
       {
         title: '状态',
         dataIndex: 'status',
+        initialValue: Object.hasOwn(DELIVERY_STATUS_META, initialStatus) ? initialStatus : undefined,
+        valueType: 'select',
+        valueEnum: Object.fromEntries(
+          Object.entries(DELIVERY_STATUS_META).map(([key, meta]) => [key, { text: meta.label }]),
+        ),
         width: 120,
         render: (_, record) => {
           const meta = DELIVERY_STATUS_META[record.status] || { label: record.status, color: 'default' };
           return <Tag color={meta.color}>{meta.label}</Tag>;
         },
       },
-      { title: '尝试次数', dataIndex: 'retryCount', width: 100, search: false },
+      { title: '失败次数', dataIndex: 'retryCount', width: 100, search: false },
+      { title: '下次发送', dataIndex: 'nextRetryAt', valueType: 'dateTime', width: 180, search: false, render: (date, item) => item.status === 'PENDING' ? date : '-' },
       { title: '提示', dataIndex: 'failureMessage', width: 180, search: false, ellipsis: true },
       { title: '创建时间', dataIndex: 'createTime', valueType: 'dateTime', width: 180, search: false },
       {
         title: '操作',
         valueType: 'option',
         fixed: 'right',
-        width: 112,
-        render: (_, record) =>
-          canDiagnose ? (
+        width: 228,
+        render: (_, record) => (
+          <Space size={0} wrap>
+          {canRetry && record.channelType === 'EMAIL' && record.status === 'FAILED' &&
+            record.sceneCode !== 'CHALLENGE_OTP' && record.failureCode === 'SMTP_TEMPORARY' && (
+            <Popconfirm title="重新发送这封邮件？" okText="发送" cancelText="取消" onConfirm={() => retry(record)}>
+              <Button type="link" size="small">重新尝试</Button>
+            </Popconfirm>
+          )}
+          {logs && record.traceId && /^[a-f0-9]{32}$/.test(record.traceId) && (
+            <Button type="link" size="small" href={`/system/runtime-log?traceId=${record.traceId}`}>日志</Button>
+          )}
+          {logs && traceLink(record.traceId) && (
+            <Button type="link" size="small" href={traceLink(record.traceId)} target="_blank" rel="noreferrer">调用链</Button>
+          )}
+          {canDiagnose ? (
             <Button
               type="link"
               onClick={() => {
                 clearContent();
-                form.setFieldsValue({ reasonCode: 'INCIDENT', ticketReference: undefined });
                 setSelected(record);
                 setOpen(true);
               }}
             >
               查看内容
             </Button>
-          ) : null,
+          ) : null}
+          </Space>
+        ),
       },
     ],
-    [canDiagnose, clearContent, form],
+    [canDiagnose, canRetry, clearContent, initialStatus, logs, retry],
   );
 
   const requestContent = useCallback(async () => {
@@ -164,7 +208,7 @@ export function DeliveryDiagnosticsWorkspace({ canDiagnose }: { canDiagnose: boo
         <Typography.Paragraph type="secondary">
           仅查看这一条记录。请说明用途并完成确认；关闭后不会保留内容。
         </Typography.Paragraph>
-        <Form form={form} layout="vertical">
+        <Form form={form} layout="vertical" clearOnDestroy initialValues={{ reasonCode: 'INCIDENT' }}>
           <Form.Item name="reasonCode" label="查看原因" rules={[{ required: true, message: '请选择查看原因' }]}>
             <Select options={[...reasonOptions]} />
           </Form.Item>

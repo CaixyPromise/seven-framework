@@ -4,10 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -122,7 +126,27 @@ func resolveSMTPServerName(cfg smtpConfig, host string) string {
 	return strings.TrimSpace(host)
 }
 
-func (SMTPDriver) Send(ctx context.Context, message domain.DriverMessage) error {
+func (SMTPDriver) Send(ctx context.Context, message domain.DriverMessage) (err error) {
+	ctx, span := otel.Tracer("seven.notification").Start(ctx, "smtp.send")
+	submitted, connected := false, false
+	defer func() {
+		defer span.End()
+		if err == nil {
+			return
+		}
+		span.SetStatus(codes.Error, "")
+		var reply *textproto.Error
+		switch {
+		case errors.As(err, &reply) && reply.Code >= 500:
+			err = domain.ErrMailRejected
+		case errors.As(err, &reply) && reply.Code >= 400:
+			err = domain.ErrMailTemporary
+		case submitted:
+			err = domain.ErrMailUnknown
+		case connected:
+			err = fmt.Errorf("%w: %w", domain.ErrMailTemporary, err)
+		}
+	}()
 	var cfg smtpConfig
 	if err := json.Unmarshal([]byte(message.Channel.ConfigJSON), &cfg); err != nil {
 		return fmt.Errorf("parse smtp channel config: %w", err)
@@ -146,11 +170,22 @@ func (SMTPDriver) Send(ctx context.Context, message domain.DriverMessage) error 
 	serverName := resolveSMTPServerName(cfg, host)
 	addr := fmt.Sprintf("%s:%d", host, cfg.Port)
 	dialer := net.Dialer{Timeout: timeout}
+	connected = true
+	dialer.Timeout = min(timeout, time.Minute)
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
+	deadline := time.Now().Add(min(timeout, time.Minute))
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err = conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	var client *smtp.Client
 	if cfg.UseTLS {
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: serverName, InsecureSkipVerify: cfg.SkipVerify}) //nolint:gosec
@@ -167,6 +202,7 @@ func (SMTPDriver) Send(ctx context.Context, message domain.DriverMessage) error 
 	defer client.Quit()
 	if cfg.StartTLS {
 		if ok, _ := client.Extension("STARTTLS"); !ok {
+			connected = false
 			return fmt.Errorf("smtp server does not support required STARTTLS")
 		}
 		if err := client.StartTLS(&tls.Config{ServerName: serverName, InsecureSkipVerify: cfg.SkipVerify}); err != nil { //nolint:gosec
@@ -193,6 +229,7 @@ func (SMTPDriver) Send(ctx context.Context, message domain.DriverMessage) error 
 	if err != nil {
 		return err
 	}
+	submitted = true
 	_, err = writer.Write([]byte(buildMIMEMessage(from, message.Target, message.Subject, message.Text, message.HTML)))
 	if closeErr := writer.Close(); err == nil {
 		err = closeErr

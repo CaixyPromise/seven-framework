@@ -393,7 +393,7 @@ func (s *Service) createExternalTargetsAndDeliveriesWithScene(ctx context.Contex
 			delivery.RenderedText = boundedExternalRenderedText(render.RenderedText, render.RenderedSubject)
 			delivery.ContentTier = render.ContentTier
 		}
-		message := domain.DeliveryMessage{MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: notification.ScopeID}
+		message := domain.DeliveryMessage{TraceParent: traceParent(ctx), ReadyAt: s.now().UnixMilli(), MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: notification.ScopeID}
 		deliveries = append(deliveries, delivery)
 		outboxEvents = append(outboxEvents, domain.OutboxEvent{
 			ID:            s.nextID(),

@@ -8,6 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/executor"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
+	"go.opentelemetry.io/otel/propagation"
 	"html/template"
 	"net/mail"
 	"sort"
@@ -167,21 +170,24 @@ type ExternalTargetDigester interface {
 }
 
 type Service struct {
-	tx        store.Transactor
-	repo      domain.Repository
-	domain    *domain.Service
-	secrets   SecretValueService
-	drivers   DriverRegistry
-	urls      ChannelURLValidator
-	broker    MessagePublisher
-	idGen     *xid.Generator
-	log       *zap.Logger
-	now       func() time.Time
-	scopeID   string
-	audiences AudienceResolver
-	realtime  InboxRealtime
-	digester  ExternalTargetDigester
-	relayMu   sync.Mutex
+	EmailGuard func(context.Context, xcontext.EmailAttempt) (bool, error)
+	sweepMu    sync.Mutex
+	lastSweep  time.Time
+	tx         store.Transactor
+	repo       domain.Repository
+	domain     *domain.Service
+	secrets    SecretValueService
+	drivers    DriverRegistry
+	urls       ChannelURLValidator
+	broker     MessagePublisher
+	idGen      *xid.Generator
+	log        *zap.Logger
+	now        func() time.Time
+	scopeID    string
+	audiences  AudienceResolver
+	realtime   InboxRealtime
+	digester   ExternalTargetDigester
+	relayMu    sync.Mutex
 }
 
 type DriverMessage = domain.DriverMessage
@@ -319,18 +325,18 @@ func (s *Service) enqueueChallengeOTP(ctx context.Context, target string, ttl ti
 		// The digest is intentionally based only on a random delivery identifier.
 		// A low-entropy code must not be present even as a deterministic digest
 		// input that could invite offline guessing.
-		RequestDigest: digest("challenge-otp", deliveryID),
-		SceneCode:     domain.SceneChallengeOTP,
-		ChannelCode:   channel.ChannelCode,
-		ChannelType:   channel.ChannelType,
-		TemplateCode:  tpl.TemplateCode,
-		Target:        strings.TrimSpace(target),
-		TargetMasked:  maskTarget(target),
-		ContentTier:   domain.DeliveryContentTierSecretEphemeral,
-		Status:        domain.DeliveryStatusPending,
-		MaxRetry:      defaultInt(binding.MaxRetry, 0),
+		TraceID: xcontext.TraceIDFromContext(ctx), RequestDigest: digest("challenge-otp", deliveryID),
+		SceneCode:    domain.SceneChallengeOTP,
+		ChannelCode:  channel.ChannelCode,
+		ChannelType:  channel.ChannelType,
+		TemplateCode: tpl.TemplateCode,
+		Target:       strings.TrimSpace(target),
+		TargetMasked: maskTarget(target),
+		ContentTier:  domain.DeliveryContentTierSecretEphemeral,
+		Status:       domain.DeliveryStatusPending,
+		MaxRetry:     defaultInt(binding.MaxRetry, 0),
 	}
-	message := domain.DeliveryMessage{MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: s.scopeID}
+	message := domain.DeliveryMessage{TraceParent: traceParent(ctx), ReadyAt: s.now().UnixMilli(), MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: s.scopeID}
 	outbox := &domain.OutboxEvent{
 		ID:            s.nextID(),
 		EventID:       message.MessageID,
@@ -341,12 +347,16 @@ func (s *Service) enqueueChallengeOTP(ctx context.Context, target string, ttl ti
 		Payload:       mustJSON(message),
 		Status:        "PENDING",
 	}
+	// The challenge stores the new step just after enqueue returns.
+	if xcontext.EmailAttemptFrom(ctx) != nil {
+		outbox.NextRetryAt = s.now().Add(time.Second)
+	}
 	if err := s.withinTx(ctx, func(txCtx context.Context) error {
 		if err := s.repo.InsertDelivery(txCtx, delivery); err != nil {
 			return err
 		}
 		if _, err := s.persistEphemeralDeliveryContent(txCtx, deliveryID, expiresAt, ephemeralRenderedContent{
-			Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML, Markdown: rendered.Markdown,
+			Attempt: xcontext.EmailAttemptFrom(ctx), Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML, Markdown: rendered.Markdown,
 		}); err != nil {
 			return err
 		}
@@ -718,6 +728,9 @@ func (s *Service) configurationBelongsToCurrentScope(configurationScope string) 
 }
 
 func (s *Service) RelayOutbox(ctx context.Context, limit int) error {
+	if err := s.sweep(ctx); err != nil {
+		s.logger().Warn("notification_sweep_failed", zap.Error(err))
+	}
 	return s.relayOutbox(ctx, limit, true)
 }
 
@@ -929,9 +942,29 @@ func (s *Service) relayOutbox(ctx context.Context, limit int, materialize bool) 
 	if err != nil {
 		return err
 	}
-	for _, event := range events {
-		if err := s.relayReadyOutboxEvent(ctx, event, "notification-outbox-relay", false); err != nil {
+	relay := func(ctx context.Context, event domain.OutboxEvent) error {
+		return s.relayReadyOutboxEvent(ctx, event, "notification-outbox-relay", false)
+	}
+	if _, production := s.repo.(recoveryRepository); production {
+		// Keep non-delivery events ordered. OTP dispatch cannot queue behind bulk mail in this batch.
+		var urgent, regular []domain.OutboxEvent
+		for _, e := range events {
+			if e.EventType == domain.OutboxEventNotificationDispatch && strings.HasPrefix(e.AggregateID, "otp_") {
+				urgent = append(urgent, e)
+			} else {
+				regular = append(regular, e)
+			}
+		}
+		if err = executor.Batch(ctx, [][]domain.OutboxEvent{urgent, regular}, 2, func(ctx context.Context, batch []domain.OutboxEvent) error {
+			return executor.Batch(ctx, batch, 1, relay)
+		}); err != nil {
 			return err
+		}
+	} else {
+		for _, e := range events {
+			if err = relay(ctx, e); err != nil {
+				return err
+			}
 		}
 	}
 	if materialize && s.audiences != nil {
@@ -1047,7 +1080,7 @@ func (s *Service) dispatchLocal(ctx context.Context, event domain.OutboxEvent, l
 		zap.String("deliveryId", message.DeliveryID),
 		zap.String("reason", "RabbitMQ 未启用，通知使用有界的数据库 Outbox relay 投递"),
 	)
-	err := s.dispatch(ctx, message.DeliveryID)
+	err := s.runDispatch(ctx, message)
 	if err == nil || isDeliveryAsyncHandled(err) {
 		_, markErr := s.repo.MarkOutbox(ctx, event.ID, event.EventType, leaseToken, "DONE", "", event.RetryCount, nil)
 		return markErr
@@ -1074,7 +1107,7 @@ func (s *Service) HandleDispatchMessage(ctx context.Context, message domain.Deli
 	if err != nil || !claimed {
 		return err
 	}
-	if err := s.dispatch(ctx, message.DeliveryID); err != nil {
+	if err := s.runDispatch(ctx, message); err != nil {
 		if isDeliveryAsyncHandled(err) {
 			_, err = s.repo.MarkConsumed(ctx, message.MessageID, "notification-dispatch", lease.Token, message.DeliveryID)
 			return err
@@ -1096,7 +1129,20 @@ func (s *Service) HandleDispatchMessage(ctx context.Context, message domain.Deli
 	return err
 }
 
-func (s *Service) dispatch(ctx context.Context, deliveryID string) error {
+func traceParent(ctx context.Context) string {
+	carrier := propagation.MapCarrier{}
+	propagation.TraceContext{}.Inject(ctx, carrier)
+	return carrier.Get("traceparent")
+}
+func (s *Service) runDispatch(ctx context.Context, m domain.DeliveryMessage) (err error) {
+	ctx, finish := executor.Start(ctx, "notification.dispatch", m.TraceParent, m.Attempt, m.ReadyAt)
+	defer func() { finish(err) }()
+	if m.ReadyAt == 0 && m.Attempt == 0 {
+		return s.dispatch(ctx, m.DeliveryID)
+	}
+	return s.dispatch(ctx, m.DeliveryID, m.Attempt)
+}
+func (s *Service) dispatch(ctx context.Context, deliveryID string, attempt ...int) error {
 	delivery, err := s.repo.FindDeliveryByID(ctx, deliveryID)
 	if err != nil {
 		return err
@@ -1113,6 +1159,9 @@ func (s *Service) dispatch(ctx context.Context, deliveryID string) error {
 			return ErrNotificationScopeMismatch
 		}
 	}
+	if len(attempt) > 0 && attempt[0] != delivery.RetryCount {
+		return nil
+	}
 	if delivery.Status == domain.DeliveryStatusSent || delivery.Status == domain.DeliveryStatusProviderAccepted || delivery.Status == domain.DeliveryStatusUnknown || delivery.Status == domain.DeliveryStatusCanceled || delivery.Status == domain.DeliveryStatusFailed {
 		return nil
 	}
@@ -1123,7 +1172,12 @@ func (s *Service) dispatch(ctx context.Context, deliveryID string) error {
 	if channel != nil && !s.channelBelongsToCurrentScope(channel) {
 		return ErrNotificationScopeMismatch
 	}
-	claimed, err := s.repo.MarkDeliverySending(ctx, deliveryID)
+	var claimed bool
+	if repo, ok := s.repo.(recoveryRepository); ok {
+		claimed, err = repo.ClaimAttempt(ctx, deliveryID, delivery.RetryCount)
+	} else {
+		claimed, err = s.repo.MarkDeliverySending(ctx, deliveryID)
+	}
 	if err != nil || !claimed {
 		return err
 	}
@@ -1142,6 +1196,16 @@ func (s *Service) dispatch(ctx context.Context, deliveryID string) error {
 		return s.failOrRetry(ctx, delivery, "通知渠道不可用")
 	}
 	if err := s.deliver(ctx, delivery, *channel); err != nil {
+		if delivery.ChannelType == domain.ChannelTypeEmail {
+			switch {
+			case errors.Is(err, domain.ErrMailUnknown):
+				return s.repo.MarkDeliveryUnknown(ctx, deliveryID, "SMTP_UNKNOWN")
+			case errors.Is(err, domain.ErrMailTemporary):
+				return s.failOrRetry(ctx, delivery, "SMTP_TEMPORARY")
+			default:
+				return s.repo.MarkDeliveryFailed(ctx, deliveryID, delivery.RetryCount+1, "SMTP_REJECTED")
+			}
+		}
 		return s.failOrRetry(ctx, delivery, err.Error())
 	}
 	return s.repo.MarkDeliverySent(ctx, deliveryID, s.now())
@@ -1171,6 +1235,18 @@ func (s *Service) hydrateChallengeOTPForDispatch(ctx context.Context, delivery *
 	content, err := s.decryptEphemeralDeliveryContent(ctx, *item)
 	if err != nil {
 		return s.failOrRetry(ctx, delivery, "SECRET_EPHEMERAL_UNAVAILABLE")
+	}
+	if content.Attempt != nil {
+		if s.EmailGuard == nil {
+			return s.finishChallengeOTPWithoutDispatch(ctx, delivery, "OTP_INVALID")
+		}
+		valid, e := s.EmailGuard(ctx, *content.Attempt)
+		if e != nil {
+			return s.failOrRetry(ctx, delivery, "OTP_CHECK_UNAVAILABLE")
+		}
+		if !valid {
+			return s.finishChallengeOTPWithoutDispatch(ctx, delivery, "OTP_SUPERSEDED")
+		}
 	}
 	delivery.PayloadJSON = ""
 	delivery.RenderedSubject = content.Subject
@@ -1243,6 +1319,9 @@ func (s *Service) failOrRetryWithAttempt(ctx context.Context, delivery *domain.D
 		lastError = stableExternalCode(lastError, "DELIVERY_FAILED")
 	}
 	retryCount := delivery.RetryCount + 1
+	if delivery.SceneCode == domain.SceneChallengeOTP {
+		delivery.MaxRetry = min(delivery.MaxRetry, 2)
+	}
 	if retryCount > delivery.MaxRetry {
 		if err := s.withinTx(ctx, func(txCtx context.Context) error {
 			if attempt != nil {
@@ -1256,9 +1335,16 @@ func (s *Service) failOrRetryWithAttempt(ctx context.Context, delivery *domain.D
 		}
 		return deliveryAsyncHandledError{err: fmt.Errorf("%s", lastError)}
 	}
-	next := s.now().Add(backoff(retryCount))
+	delay := backoff(retryCount)
+	if delivery.SceneCode == domain.SceneChallengeOTP {
+		delay = 3 * time.Second
+		if retryCount > 1 {
+			delay = 10 * time.Second
+		}
+	}
+	next := s.now().Add(delay)
 	message := domain.DeliveryMessage{
-		MessageID:  fmt.Sprintf("notification:%s:retry:%d", delivery.DeliveryID, retryCount),
+		TraceParent: traceParent(ctx), Attempt: retryCount, ReadyAt: next.UnixMilli(), MessageID: fmt.Sprintf("notification:%s:retry:%d", delivery.DeliveryID, retryCount),
 		DeliveryID: delivery.DeliveryID,
 		ScopeID:    s.scopeID,
 	}

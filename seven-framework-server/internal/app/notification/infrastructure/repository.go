@@ -488,19 +488,19 @@ func (r *Repository) MarkDeliverySending(ctx context.Context, deliveryID string)
 
 func (r *Repository) MarkDeliverySent(ctx context.Context, deliveryID string, sentAt time.Time) error {
 	exec := dbstore.SQLXExecutor(ctx, r.db)
-	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='SENT', sentAt=?, lastError=NULL, updateTime=NOW() WHERE deliveryId=? AND isDeleted=0`)), sentAt, deliveryID)
+	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='SENT', sentAt=?, nextRetryAt=NULL, lastError=NULL, updateTime=NOW() WHERE deliveryId=? AND status='SENDING' AND isDeleted=0`)), sentAt, deliveryID)
 	return err
 }
 
 func (r *Repository) MarkDeliveryRetry(ctx context.Context, deliveryID string, retryCount int, nextRetryAt time.Time, lastError string) error {
 	exec := dbstore.SQLXExecutor(ctx, r.db)
-	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='PENDING', retryCount=?, nextRetryAt=?, lastError=?, updateTime=NOW() WHERE deliveryId=? AND isDeleted=0`)), retryCount, nextRetryAt, nullIfBlank(lastError), deliveryID)
+	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='PENDING', retryCount=?, nextRetryAt=?, lastError=?, updateTime=NOW() WHERE deliveryId=? AND status='SENDING' AND isDeleted=0`)), retryCount, nextRetryAt, nullIfBlank(lastError), deliveryID)
 	return err
 }
 
 func (r *Repository) MarkDeliveryFailed(ctx context.Context, deliveryID string, retryCount int, lastError string) error {
 	exec := dbstore.SQLXExecutor(ctx, r.db)
-	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='FAILED', retryCount=?, nextRetryAt=NULL, lastError=?, updateTime=NOW() WHERE deliveryId=? AND isDeleted=0`)), retryCount, nullIfBlank(lastError), deliveryID)
+	_, err := exec.ExecContext(ctx, exec.Rebind(r.inboxSQL(`UPDATE sys_notification_delivery SET status='FAILED', retryCount=?, nextRetryAt=NULL, lastError=?, updateTime=NOW() WHERE deliveryId=? AND status='SENDING' AND isDeleted=0`)), retryCount, nullIfBlank(lastError), deliveryID)
 	return err
 }
 

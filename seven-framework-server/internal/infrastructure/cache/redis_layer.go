@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.opentelemetry.io/otel"
 	"time"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/cache/l1"
@@ -34,6 +35,9 @@ func (l *RedisLayer) Enabled() bool {
 }
 
 func (l *RedisLayer) Get(ctx context.Context, cacheKey string, dest any) (bool, error) {
+	ctx, span := otel.Tracer("seven").Start(ctx, "redis.get")
+	defer span.End()
+
 	payload, hit, err := l.GetBytes(ctx, cacheKey)
 	if err != nil || !hit {
 		return hit, err

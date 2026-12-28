@@ -229,7 +229,7 @@ func (s *Service) createStaticRouteDeliveriesWithScene(ctx context.Context, noti
 		if err != nil {
 			return fmt.Errorf("snapshot static notification route: %w", err)
 		}
-		message := domain.DeliveryMessage{MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: notification.ScopeID}
+		message := domain.DeliveryMessage{TraceParent: traceParent(ctx), ReadyAt: s.now().UnixMilli(), MessageID: "notification:" + deliveryID, DeliveryID: deliveryID, ScopeID: notification.ScopeID}
 		deliveries = append(deliveries, delivery)
 		snapshots = append(snapshots, *snapshot)
 		outboxEvents = append(outboxEvents, domain.OutboxEvent{

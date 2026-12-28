@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
 	"strings"
 	"time"
 
@@ -43,10 +44,11 @@ type DeliveryDiagnosticAuditCommand struct {
 }
 
 type ephemeralRenderedContent struct {
-	Subject  string `json:"subject,omitempty"`
-	Text     string `json:"text,omitempty"`
-	HTML     string `json:"html,omitempty"`
-	Markdown string `json:"markdown,omitempty"`
+	Attempt  *xcontext.EmailAttempt `json:"attempt,omitempty"`
+	Subject  string                 `json:"subject,omitempty"`
+	Text     string                 `json:"text,omitempty"`
+	HTML     string                 `json:"html,omitempty"`
+	Markdown string                 `json:"markdown,omitempty"`
 }
 
 // DeliveryDiagnosticOperationBinding binds a fresh proof to one delivery and

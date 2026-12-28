@@ -89,3 +89,31 @@ seven-framework-server oauth-audit --config-dir ./configs
 seven-framework-server oauth-audit --config-dir ./configs --action quarantine --id "$ID" --version "$VERSION" --reason "$REASON"
 seven-framework-server oauth-audit --config-dir ./configs --action rollback --id "$ID" --version "$NEXT_VERSION" --marker "$MARKER"
 ```
+
+## 邮件恢复与调用追踪
+
+通知模块沿用数据库事务内的投递记录和 Outbox。默认由当前进程处理，已启用 RabbitMQ 的安装继续使用各自范围的队列。无需新增服务或迁移表。验证码和普通投递在同一批次内分开处理，批次间仍可能排队。
+
+| 发送结果 | 处理方式 |
+| --- | --- |
+| SMTP 明确接受 | 记录为已发送。实际进入邮箱的结果以邮件服务商为准 |
+| 临时拒收或提交前网络中断 | 按发送规则重试。验证码最多再试两次，间隔约 3 秒、10 秒，每次检查有效期与验证步骤版本 |
+| 永久拒收 | 检查地址与发送设置，停止自动重试 |
+| 提交后失去响应，或发送中断超过 3 分钟 | 标记为结果待确认。后台约每 30 秒检查一次，按发送时间和收件地址核对服务商记录，避免重复发送 |
+
+可观测中心每 30 秒刷新投递统计，点击数字旁的状态进入发送记录。查看需要投递列表权限，重新发送还需要渠道编辑权限。仅普通邮件临时失败且结束重试后允许手动操作，验证码需在原验证页面重新获取。重复操作以失败次数和当前状态校验。结果待确认的记录保留供核查。
+
+Hub 和 Node 分别设置独立的服务名称，使用同一 OTLP HTTP 接收端。以下为示例，按实际部署替换地址。
+
+```yaml
+observability:
+  tracing:
+    enabled: true
+    serviceName: seven-hub
+    otlpEndpoint: https://collector.example.org/v1/traces
+    sampleRatio: 0.1
+```
+
+未配置接收端时仍可按请求编号关联日志。配置后根请求默认全量采样，sampleRatio 可设置为 0 至 1，子请求沿用上游决定。诊断时用 1 验证请求、下游服务和数据库调用。异步首次执行沿用来源链路，重试通过 Span Link 关联来源。导出健康信息中的 lastSuccess 和 lastFailure 使用 Unix 毫秒时间，未发生时省略。前端可在构建时配置 VITE_TRACE_VIEWER_URL，使用受信任的 HTTPS 地址前缀，末尾自动追加调用链编号。
+
+新面板使用 http_server_request_duration_seconds 与 scheduler_job_duration_seconds，已有毫秒指标继续提供。未匹配路由的指标统一归入 unmatched。

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"go.opentelemetry.io/otel"
 	"io"
 	"net/url"
 	"strconv"
@@ -105,6 +106,9 @@ func (s *Service) Describe(context.Context) (*nodefacade.NodeDescriptor, error) 
 
 // ListUsers returns a contact-masked page of local users.
 func (s *Service) ListUsers(ctx context.Context, query nodefacade.UserPageQuery) (*nodefacade.UserPage, error) {
+	ctx, span := otel.Tracer("seven").Start(ctx, "node.users.list")
+	defer span.End()
+
 	if s == nil || s.users == nil {
 		return nil, apperrors.ServiceUnavailable("用户查询能力不可用")
 	}

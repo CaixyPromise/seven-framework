@@ -274,8 +274,11 @@ type ConsumeLease struct {
 }
 
 type DeliveryMessage struct {
-	MessageID  string `json:"messageId"`
-	DeliveryID string `json:"deliveryId"`
+	TraceParent string `json:"traceparent,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	ReadyAt     int64  `json:"readyAt,omitempty"`
+	MessageID   string `json:"messageId"`
+	DeliveryID  string `json:"deliveryId"`
 	// ScopeID is a durable routing boundary. RabbitMQ topology and the
 	// consumer both use it to keep one installation/Hub/Node from processing
 	// another scope's delivery.

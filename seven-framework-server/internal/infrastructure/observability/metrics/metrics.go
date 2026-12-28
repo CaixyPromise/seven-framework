@@ -20,14 +20,15 @@ type Recorder struct {
 	registry   *prometheus.Registry
 	datasource *sql.DB
 
-	httpRequests       *prometheus.CounterVec
-	httpDuration       *prometheus.HistogramVec
-	cacheHits          prometheus.Counter
-	cacheMisses        prometheus.Counter
-	websocketActive    prometheus.Gauge
-	schedulerRuns      *prometheus.CounterVec
-	schedulerFailures  *prometheus.CounterVec
-	schedulerDurations *prometheus.HistogramVec
+	httpRequests            *prometheus.CounterVec
+	httpSeconds, jobSeconds *prometheus.HistogramVec
+	httpDuration            *prometheus.HistogramVec
+	cacheHits               prometheus.Counter
+	cacheMisses             prometheus.Counter
+	websocketActive         prometheus.Gauge
+	schedulerRuns           *prometheus.CounterVec
+	schedulerFailures       *prometheus.CounterVec
+	schedulerDurations      *prometheus.HistogramVec
 
 	httpTotal       atomic.Int64
 	http4xx         atomic.Int64
@@ -67,6 +68,8 @@ func NewRecorder(datasource *sql.DB, cacheMgr cacheinfra.Manager) *Recorder {
 			Name: "http_server_requests_total",
 			Help: "Total HTTP requests.",
 		}, []string{"method", "path", "status"}),
+		httpSeconds: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "http_server_request_duration_seconds", Help: "HTTP request duration in seconds.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 30)}, []string{"method", "path"}),
+		jobSeconds:  prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "scheduler_job_duration_seconds", Help: "Scheduled job duration in seconds.", Buckets: append(append([]float64{}, prometheus.DefBuckets...), 30, 60, 120, 300)}, []string{"job"}),
 		httpDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "http_server_request_duration_ms",
 			Help:    "HTTP request duration in milliseconds.",
@@ -100,7 +103,7 @@ func NewRecorder(datasource *sql.DB, cacheMgr cacheinfra.Manager) *Recorder {
 	}
 	registry.MustRegister(
 		recorder.httpRequests,
-		recorder.httpDuration,
+		recorder.httpSeconds, recorder.jobSeconds, recorder.httpDuration,
 		recorder.cacheHits,
 		recorder.cacheMisses,
 		recorder.websocketActive,
@@ -136,6 +139,7 @@ func (r *Recorder) Registry() *prometheus.Registry {
 func (r *Recorder) RecordHTTPRequest(method, path string, status int, duration time.Duration) {
 	r.httpRequests.WithLabelValues(method, path, prometheusLabelInt(status)).Inc()
 	r.httpDuration.WithLabelValues(method, path).Observe(float64(duration.Milliseconds()))
+	r.httpSeconds.WithLabelValues(method, path).Observe(duration.Seconds())
 	r.httpTotal.Add(1)
 	if status >= 400 && status < 500 {
 		r.http4xx.Add(1)
@@ -162,6 +166,7 @@ func (r *Recorder) RecordCacheMiss() {
 func (r *Recorder) RecordSchedulerRun(name string, duration time.Duration, err error) {
 	r.schedulerRuns.WithLabelValues(name).Inc()
 	r.schedulerDurations.WithLabelValues(name).Observe(float64(duration.Milliseconds()))
+	r.jobSeconds.WithLabelValues(name).Observe(duration.Seconds())
 	r.schedulerTotal.Add(1)
 	if err != nil {
 		r.schedulerFailures.WithLabelValues(name).Inc()

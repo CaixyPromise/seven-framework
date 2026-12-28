@@ -331,7 +331,9 @@ function useDebouncedValue<T>(value: T, delay = 400) {
 
 export function RuntimeLogConsole({ canStream }: RuntimeLogConsoleProps) {
   const now = dayjs();
-  const [mode, setMode] = useState<ConsoleMode>('realtime');
+  const id = new URLSearchParams(window.location.search).get('traceId') || '';
+  const initialTrace = /^[a-f0-9]{32}$/.test(id) ? id : '';
+  const [mode, setMode] = useState<ConsoleMode>(initialTrace ? 'history' : 'realtime');
   const [isLive, setIsLive] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [isHoveringAction, setIsHoveringAction] = useState(false);
@@ -346,7 +348,7 @@ export function RuntimeLogConsole({ canStream }: RuntimeLogConsoleProps) {
     contentKw: '',
     loggerKw: '',
     threadKw: '',
-    traceId: '',
+    traceId: initialTrace,
     useRegex: false,
     copyN: 10,
     startTime: toDatetimeLocal(now.subtract(1, 'hour')),

@@ -2,7 +2,9 @@ package provider
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
 	"strings"
 	"time"
 
@@ -58,10 +60,15 @@ func (p *EmailOtpChallengeStepProvider) Refresh(ctx context.Context, session *do
 		step.EnsureUserInterfaceHints()["emailMasked"] = ""
 		return nil
 	}
+	version := rand.Text()
+	if session.ChallengeIdentifier != "" {
+		ctx = xcontext.WithEmailAttempt(ctx, xcontext.EmailAttempt{Session: session.ChallengeIdentifier, Step: step.StepIdentifier, Version: version})
+	}
 	code, err := p.email.Generate(ctx, email, emailScene(session), 5*time.Minute)
 	if err != nil {
 		return err
 	}
+	session.EnsureSessionContext()["email.version."+step.StepIdentifier] = version
 	session.EnsureSessionContext()[emailOTPContextKey(step)] = code
 	session.EnsureSessionContext()["email.target"] = email
 	hints := step.EnsureUserInterfaceHints()
@@ -97,6 +104,7 @@ func (p *EmailOtpChallengeStepProvider) Verify(ctx context.Context, session *dom
 	code := payloadString(payload, "oneTimePassword", "emailCode")
 	expected := valueString(session.EnsureSessionContext()[emailOTPContextKey(step)])
 	if p.email.Verify(expected, code) {
+		delete(session.EnsureSessionContext(), "email.version."+step.StepIdentifier)
 		delete(session.EnsureSessionContext(), emailOTPContextKey(step))
 		return true, nil
 	}

@@ -564,7 +564,7 @@ export default function NotificationCenterPage() {
           发送记录
         </Space>
       ),
-      children: <DeliveryDiagnosticsWorkspace canDiagnose={permissions.deliveryDiagnostic} />,
+      children: <DeliveryDiagnosticsWorkspace canRetry={permissions.channelEdit} canDiagnose={permissions.deliveryDiagnostic} />,
     }] : []),
   ];
 
@@ -572,7 +572,7 @@ export default function NotificationCenterPage() {
     <div style={{ padding: '8px 0 24px' }}>
       <ProCard variant="borderless" styles={{ body: { padding: '0 24px 24px' } }}>
         {tabs.length > 0 ? (
-          <Tabs size="large" items={tabs} />
+          <Tabs size="large" items={tabs} defaultActiveKey={permissions.deliveryList && window.location.hash === '#deliveries' ? 'deliveries' : undefined} />
         ) : (
           <Result status="403" title="暂无权限" subTitle="请联系管理员开通通知中心查看权限。" />
         )}

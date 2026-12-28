@@ -840,6 +840,7 @@ type ObservabilityPrometheusConfig struct {
 }
 
 type ObservabilityTracingConfig struct {
+	SampleRatio   *float64      `mapstructure:"sampleRatio"`
 	Enabled       bool          `mapstructure:"enabled"`
 	ServiceName   string        `mapstructure:"serviceName"`
 	OTLPEndpoint  string        `mapstructure:"otlpEndpoint"`

@@ -825,3 +825,19 @@ func firstNonBlank(values ...string) string {
 	}
 	return ""
 }
+
+func (h *Handler) DeliveryOverview(ctx context.Context, c *app.RequestContext) {
+	result, err := h.service.DeliveryOverview(ctx)
+	write(c, result, err)
+}
+func (h *Handler) RetryMail(ctx context.Context, c *app.RequestContext) {
+	var body struct {
+		Attempt *int `json:"attempt"`
+	}
+	if c.BindAndValidate(&body) != nil || body.Attempt == nil || *body.Attempt < 0 {
+		write(c, nil, apperrors.Params("请选择投递记录"))
+		return
+	}
+	err := h.service.RetryMail(ctx, string(c.Param("deliveryId")), *body.Attempt)
+	write(c, err == nil, err)
+}

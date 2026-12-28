@@ -1,3 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
+import { getDeliveryOverview } from '@/api/notificationController';
+import { usePermissionFlags } from '@/hooks/auth';
+import { NOTIFICATION_PERMISSIONS } from '@/lib/auth/permissionCodes';
+import { useAuthStore } from '@/store/auth';
 import { useState } from 'react';
 import { useBrandColor } from '@/hooks/useBrandColor';
 import { ObservabilityTrendChart } from '../ObservabilityTrendChart';
@@ -22,6 +27,15 @@ const labels: Record<string, string> = {
 };
 
 export function OverviewTab({ overview, platform, open }: OverviewTabProps) {
+  const user = useAuthStore((s) => s.user?.id);
+  const { allowed } = usePermissionFlags({ allowed: NOTIFICATION_PERMISSIONS.DELIVERY_LIST });
+  const { data: deliveries } = useQuery({
+    queryKey: ['delivery-summary', user],
+    queryFn: getDeliveryOverview,
+    enabled: !!user && allowed,
+    refetchInterval: 30000,
+    retry: false,
+  });
   const [trend, setTrend] = useState('tokens');
   const brand = useBrandColor();
   const completed = platform.eventShares?.find(
@@ -48,6 +62,16 @@ export function OverviewTab({ overview, platform, open }: OverviewTabProps) {
                 {metric.value ?? '—'}
                 {metric.unit}
               </strong>
+            </div>
+          ))}
+        </section>
+      )}
+      {allowed && deliveries && (
+        <section className="work-panel work-stats" aria-label="通知投递">
+          {([['等待发送', deliveries.waiting, 'PENDING'], ['发送中', deliveries.sending, 'SENDING'], ['投递失败', deliveries.failed, 'FAILED'], ['待核对', deliveries.unknown, 'UNKNOWN']] as const).map(([label, count, status]) => (
+            <div key={label} className="work-stat">
+              <a href={`/system/notification?status=${status}#deliveries`}>{label} <ArrowRightOutlined /></a>
+              <strong>{count}</strong>
             </div>
           ))}
         </section>
