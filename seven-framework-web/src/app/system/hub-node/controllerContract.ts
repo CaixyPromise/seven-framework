@@ -229,15 +229,21 @@ export function isValidManagementBaseUrl(value: string): boolean {
   );
 }
 
+function isFederationUrl(url: URL) {
+  if (url.username || url.password) return false;
+  return url.protocol === 'https:' || (
+    import.meta.env?.DEV === true && url.protocol === 'http:' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  );
+}
+
 export function isValidHubIssuer(value: string): boolean {
   const normalized = value.trim();
   const parsed = parseAbsoluteUrl(normalized);
   return Boolean(
     parsed
       && utf8ByteLength(normalized) <= 512
-      && parsed.protocol === 'https:'
-      && !parsed.username
-      && !parsed.password
+      && isFederationUrl(parsed)
       && !parsed.search
       && !parsed.hash,
   );
@@ -249,7 +255,7 @@ export function isValidFederationRedirectUri(value: string): boolean {
   return Boolean(
     parsed
       && utf8ByteLength(normalized) <= 2048
-      && parsed.protocol === 'https:'
+      && isFederationUrl(parsed)
       && !parsed.hash,
   );
 }
@@ -456,10 +462,11 @@ export function normalizeHubFederationStatus(raw: unknown): HubFederationStatus 
   };
 }
 
-export function deriveExistingProviderOptions(policy?: HubLoginPolicy | null) {
+export function deriveExistingProviderOptions(policy?: HubLoginPolicy | null, connectedNode?: string) {
   const providerCodes = (policy?.loginMethods || [])
     .map((method) => method.providerCode?.trim())
     .filter((providerCode): providerCode is string => Boolean(providerCode));
+  if (connectedNode) providerCodes.push(`hub:${connectedNode}`);
   return [...new Set(providerCodes)].sort().map((providerCode) => ({
     label: providerCode,
     value: providerCode,

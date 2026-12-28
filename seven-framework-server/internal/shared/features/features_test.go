@@ -35,7 +35,7 @@ func TestResolveFeatureMatrix(t *testing.T) {
 }
 
 func TestKnown(t *testing.T) {
-	for _, code := range []Code{PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin, File, Observability, CacheGovernance} {
+	for _, code := range []Code{PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin, File, Observability, CacheGovernance, CacheGlobalRefresh} {
 		if !Known(code) {
 			t.Fatalf("expected known feature code %q", code)
 		}
@@ -66,12 +66,16 @@ func TestExternalLoginMatchesModuleConfiguration(t *testing.T) {
 }
 
 func TestOptionalModulesResolveIndependently(t *testing.T) {
-	for mask := 0; mask < 8; mask++ {
+	for mask := 0; mask < 16; mask++ {
 		var cfg config.Config
 		cfg.File.Enabled = mask&1 != 0
 		cfg.Observability.Enabled = mask&2 != 0
 		cfg.Cache.Governance.Enabled = mask&4 != 0
+		cfg.Cache.Governance.GlobalRefreshEnabled = mask&8 != 0
 		got := Resolve(cfg)
+		if got.Enabled(CacheGlobalRefresh) != (cfg.Cache.Governance.Enabled && cfg.Cache.Governance.GlobalRefreshEnabled) {
+			t.Fatalf("refresh mask=%d enabled=%v", mask, got.EnabledCodes())
+		}
 		if got.Enabled(File) != cfg.File.Enabled || got.Enabled(Observability) != cfg.Observability.Enabled || got.Enabled(CacheGovernance) != cfg.Cache.Governance.Enabled {
 			t.Fatalf("mask=%d enabled=%v", mask, got.EnabledCodes())
 		}

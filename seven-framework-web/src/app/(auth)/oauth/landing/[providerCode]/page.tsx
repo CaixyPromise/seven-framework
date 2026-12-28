@@ -15,11 +15,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
+import { isExternalProviderCode } from '@/lib/auth/routes';
 import { completeExternalLoginCallback } from '@/api/externalLoginController';
 
 const { Paragraph, Text, Title } = Typography;
 
-const SUPPORTED_PROVIDERS: Record<string, { label: string; icon: React.ReactNode }> = {
+const PROVIDER_BRANDING: Record<string, { label: string; icon: React.ReactNode }> = {
   github: { label: 'GitHub', icon: <GithubOutlined /> },
   google: { label: 'Google', icon: <GoogleOutlined /> },
 };
@@ -87,7 +88,7 @@ function clearSensitiveQuery() {
 }
 
 function providerIcon(providerCode: string) {
-  return SUPPORTED_PROVIDERS[providerCode]?.icon || <SafetyCertificateOutlined />;
+  return PROVIDER_BRANDING[providerCode]?.icon || <SafetyCertificateOutlined />;
 }
 
 function readCallbackSnapshot(providerCode: string): CallbackSnapshot {
@@ -110,7 +111,7 @@ export default function OAuthLandingPage() {
   const navigate = useNavigate();
   const params = useParams();
   const providerCode = sanitizeProviderCode(params.providerCode);
-  const provider = SUPPORTED_PROVIDERS[providerCode];
+  const providerLabel = PROVIDER_BRANDING[providerCode]?.label || '第三方账号';
   const [stage, setStage] = useState<LandingStage>('processing');
   const [statusText, setStatusText] = useState('正在建立安全登录通道...');
   const [diagnostic, setDiagnostic] = useState<DiagnosticPayload | null>(null);
@@ -298,7 +299,7 @@ export default function OAuthLandingPage() {
     const run = async () => {
       let callbackKey = '';
       try {
-        if (!provider) {
+        if (!isExternalProviderCode(providerCode)) {
           throw new Error('不支持的外部登录方式');
         }
         const callback = readCallbackSnapshot(providerCode);
@@ -319,7 +320,7 @@ export default function OAuthLandingPage() {
         handledRef.current = true;
         processedCallbackKeys.add(callbackKey);
 
-        setStatusText(`正在完成 ${provider.label} 登录...`);
+        setStatusText(`正在完成 ${providerLabel} 登录...`);
         const result = await completeExternalLoginCallback(providerCode, { code, state, issuer });
         if (!result?.authenticated || !result.redirectUrl) {
           throw new Error('外部登录结果不完整');
@@ -342,7 +343,7 @@ export default function OAuthLandingPage() {
     };
 
     void run();
-  }, [provider, providerCode]);
+  }, [providerLabel, providerCode]);
 
   const copyDiagnostic = async () => {
     if (!diagnosticJson) {
@@ -421,7 +422,7 @@ export default function OAuthLandingPage() {
                 </div>
                 <div className="oauth-status">
                   <Title level={2} className="oauth-status-title">
-                    {provider?.label || 'OAuth'} 登录验证
+                    {providerLabel} 登录验证
                   </Title>
                   <Paragraph className="oauth-status-text">{statusText}</Paragraph>
                 </div>

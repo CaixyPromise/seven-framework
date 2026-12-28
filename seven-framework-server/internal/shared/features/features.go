@@ -11,20 +11,21 @@ import (
 type Code string
 
 const (
-	PlatformControl Code = "platform.control"
-	FederationHub   Code = "federation.hub"
-	FederationNode  Code = "federation.node"
-	DockerAdmin     Code = "docker.admin"
-	ExternalLogin   Code = "external.login"
-	File            Code = "file"
-	Observability   Code = "observability"
-	CacheGovernance Code = "cache.governance"
+	PlatformControl    Code = "platform.control"
+	FederationHub      Code = "federation.hub"
+	FederationNode     Code = "federation.node"
+	DockerAdmin        Code = "docker.admin"
+	ExternalLogin      Code = "external.login"
+	File               Code = "file"
+	Observability      Code = "observability"
+	CacheGovernance    Code = "cache.governance"
+	CacheGlobalRefresh Code = "cache.global-refresh"
 )
 
 // Known reports whether code is one of the optional capabilities supported by this release.
 func Known(code Code) bool {
 	switch code {
-	case PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin, File, Observability, CacheGovernance:
+	case PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin, File, Observability, CacheGovernance, CacheGlobalRefresh:
 		return true
 	default:
 		return false
@@ -58,6 +59,9 @@ func Resolve(cfg config.Config) Set {
 	}
 	if cfg.Cache.Governance.Enabled {
 		resolved[CacheGovernance] = struct{}{}
+		if cfg.Cache.Governance.GlobalRefreshEnabled {
+			resolved[CacheGlobalRefresh] = struct{}{}
+		}
 	}
 	return resolved
 }

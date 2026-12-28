@@ -115,6 +115,7 @@ export type RuntimeFeatureCode =
   | 'file'
   | 'observability'
   | 'cache.governance'
+  | 'cache.global-refresh'
   | 'external.login'
   | 'docker.admin';
 

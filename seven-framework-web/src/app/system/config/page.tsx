@@ -23,7 +23,7 @@ const ConfigManagePage: React.FC = () => {
   const [selectedConfigId, setSelectedConfigId] = useState<API.Int64 | null>(null);
   const [selectedConfigKey, setSelectedConfigKey] = useState<string>('');
   const [refreshing, setRefreshing] = useState(false);
-  const cacheEnabled = useRuntimeFeature('CACHE_GOVERNANCE');
+  const cacheEnabled = useRuntimeFeature('CACHE_GLOBAL_REFRESH');
   const canRefreshCache = usePermissionAccess(CONFIG_PERMISSIONS.CACHE_REFRESH) && cacheEnabled;
 
   const handleRefreshCache = () => {

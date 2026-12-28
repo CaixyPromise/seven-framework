@@ -14,6 +14,7 @@ export const RUNTIME_FEATURE_CODES = {
   FILE: 'file',
   OBSERVABILITY: 'observability',
   CACHE_GOVERNANCE: 'cache.governance',
+  CACHE_GLOBAL_REFRESH: 'cache.global-refresh',
   EXTERNAL_LOGIN: 'external.login',
 } as const satisfies Record<string, RuntimeFeatureCode>;
 
@@ -275,4 +276,11 @@ export function buildPublicRuntimeRouteManifest(
     }
     return [route.children ? ({ ...route, children } as RouteObject) : route];
   });
+}
+
+// Old Docker bookmarks redirect to tabs and use the workbench's menu permissions.
+export function legacyDockerMenuPath(pathname: string) {
+  if (/^\/system\/docker\/(containers|images|compose|operations|registries)\/?$/.test(pathname)) {
+    return '/system/docker';
+  }
 }

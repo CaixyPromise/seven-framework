@@ -180,3 +180,48 @@ test('menus, direct URLs and shortcuts respect independent module switches', () 
     assert.equal(policy.isPathAllowedByRuntimeFeatures(path, SAFE_RUNTIME_FEATURES), true);
   }
 });
+
+test('cache governance alone does not allow manual refresh', async () => {
+  const code = policy.RUNTIME_FEATURE_CODES.CACHE_GLOBAL_REFRESH;
+  assert.equal(code, 'cache.global-refresh');
+  for (const enabled of [[], ['cache.governance'], ['cache.governance', code]]) {
+    const features = normalizeRuntimeFeatures({ features: { enabled } });
+    assert.equal(isRuntimeFeatureEnabled(features, code), enabled.includes(code));
+  }
+  const page = await readFile(new URL('../src/app/system/config/page.tsx', import.meta.url), 'utf8');
+  assert.match(page, /useRuntimeFeature\('CACHE_GLOBAL_REFRESH'\)/);
+});
+
+test('only the five legacy Docker tabs inherit workbench access', () => {
+  for (const tab of ['containers', 'images', 'compose', 'operations', 'registries']) {
+    assert.equal(policy.legacyDockerMenuPath('/system/docker/' + tab), '/system/docker');
+  }
+  for (const path of ['/system/docker/unknown', '/system/docker/images/new', '/system/files']) {
+    assert.equal(policy.legacyDockerMenuPath(path), undefined);
+  }
+});
+
+test('external callbacks accept configured and managed providers independently of branding', async () => {
+  const { isExternalProviderCode } = await import('../src/lib/auth/routes.ts');
+  for (const code of ['github', 'google', 'oidc', 'company-login', 'hub:node_01.test']) {
+    assert.equal(isExternalProviderCode(code), true, code);
+  }
+  for (const code of ['', 'hub:', '../oauth', 'oidc/other', 'a'.repeat(64), 'hub:' + 'x'.repeat(61)]) {
+    assert.equal(isExternalProviderCode(code), false, code);
+  }
+});
+
+test('connected nodes offer their own provider once and require HTTPS outside development', async () => {
+  const hub = await import('../src/app/system/hub-node/controllerContract.ts');
+  const policy = { loginMethods: [{ providerCode: 'google' }] };
+  assert.deepEqual(hub.deriveExistingProviderOptions(policy).map(x => x.value), ['google']);
+  const options = () => hub.deriveExistingProviderOptions(policy, 'qa-node').map(x => x.value);
+  assert.deepEqual(options(), ['google', 'hub:qa-node']);
+  policy.loginMethods.push({ providerCode: 'hub:qa-node' });
+  assert.deepEqual(options(), ['google', 'hub:qa-node']);
+  for (const valid of [hub.isValidHubIssuer, hub.isValidFederationRedirectUri]) {
+    assert.equal(valid('http://127.0.0.1:39101/path'), false);
+    assert.equal(valid('https://user@hub.example/path'), false);
+    assert.equal(valid('https://hub.example/path'), true);
+  }
+});

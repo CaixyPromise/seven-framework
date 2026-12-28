@@ -31,6 +31,7 @@ import useConfig from "@/hooks/useConfig";
 import useConfigValue from "@/hooks/useConfigValue";
 import { AUTH_MENUS_QUERY_KEY, useLogoutMutation } from '@/hooks/useAuth';
 import { useAuth } from '@/hooks/auth';
+import { legacyDockerMenuPath } from '@/lib/navigation/runtimeFeaturePolicy';
 import { useSafeRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
 import { pixelAvatarDataUrl } from '@/components/user/pixelAvatarDataUrl';
 import NotificationBell from '@/components/notification/NotificationBell';
@@ -314,7 +315,12 @@ const BaseLayout = ({children} : {children : React.ReactNode}) => {
   );
 
   const currentRouteChain = useMemo(
-    () => findRouteChain(pathname, effectiveRoutes) ?? [],
+    () => {
+      const chain = findRouteChain(pathname, effectiveRoutes);
+      if (chain) return chain;
+      const menuPath = legacyDockerMenuPath(pathname);
+      return menuPath ? findRouteChain(menuPath, effectiveRoutes) ?? [] : [];
+    },
     [effectiveRoutes, pathname],
   );
   const currentRoute = currentRouteChain.at(-1) ?? null;
