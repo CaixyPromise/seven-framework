@@ -139,3 +139,21 @@ test('fails closed for feature-coded menu routes while leaving core routes avail
     ['/system/external-login-provider', '/system/user'],
   );
 });
+
+test('account bindings require an explicitly enabled external login module', async () => {
+  const code = policy.RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN;
+  assert.equal(code, 'external.login');
+  assert.equal(isRuntimeFeatureEnabled(undefined, code), false);
+  assert.equal(isRuntimeFeatureEnabled(SAFE_RUNTIME_FEATURES, code), false);
+  for (const enabled of [[], ['federation.hub'], ['external.login']]) {
+    const features = normalizeRuntimeFeatures({ features: { enabled } });
+    assert.equal(isRuntimeFeatureEnabled(features, code), enabled.includes(code));
+  }
+  const card = await readFile(
+    new URL('../src/app/account/settings/components/ExternalBindingsCard.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(card, /isRuntimeFeatureEnabled\(features.data, RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN\)/);
+  assert.match(card, /queryFn: listCurrentExternalBindings,\s+enabled,/);
+  assert.doesNotMatch(card, /40400/);
+});

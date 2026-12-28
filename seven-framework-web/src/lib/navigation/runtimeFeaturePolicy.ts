@@ -11,6 +11,7 @@ export const RUNTIME_FEATURE_CODES = {
   FEDERATION_HUB: 'federation.hub',
   FEDERATION_NODE: 'federation.node',
   DOCKER_ADMIN: 'docker.admin',
+  EXTERNAL_LOGIN: 'external.login',
 } as const satisfies Record<string, RuntimeFeatureCode>;
 
 export const SAFE_RUNTIME_FEATURES: RuntimeFeatures = {

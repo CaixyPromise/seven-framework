@@ -15,12 +15,13 @@ const (
 	FederationHub   Code = "federation.hub"
 	FederationNode  Code = "federation.node"
 	DockerAdmin     Code = "docker.admin"
+	ExternalLogin   Code = "external.login"
 )
 
 // Known reports whether code is one of the optional capabilities supported by this release.
 func Known(code Code) bool {
 	switch code {
-	case PlatformControl, FederationHub, FederationNode, DockerAdmin:
+	case PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin:
 		return true
 	default:
 		return false
@@ -42,6 +43,9 @@ func Resolve(cfg config.Config) Set {
 	}
 	if cfg.Docker.Enabled {
 		resolved[DockerAdmin] = struct{}{}
+	}
+	if cfg.ExternalLogin.Enabled {
+		resolved[ExternalLogin] = struct{}{}
 	}
 	return resolved
 }

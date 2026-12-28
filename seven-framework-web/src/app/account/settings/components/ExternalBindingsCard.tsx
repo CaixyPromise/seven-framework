@@ -1,6 +1,8 @@
 'use client';
 
 import { SettingsRow, LoadError } from './SettingsRow';
+import { useRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
+import { isRuntimeFeatureEnabled, RUNTIME_FEATURE_CODES } from '@/lib/navigation/runtimeFeaturePolicy';
 import { useAuthStore } from '@/store/auth';
 import { Button, Skeleton, Tag } from 'antd';
 import {
@@ -14,8 +16,6 @@ import {
   type CurrentExternalBinding,
 } from '@/api/externalLoginController';
 import PixelAvatar from '@/components/user/PixelAvatar';
-
-
 
 function providerIcon(providerCode: string) {
   if (providerCode === 'github') {
@@ -44,18 +44,18 @@ function buildBindUrl(item: CurrentExternalBinding) {
 
 export default function ExternalBindingsCard() {
   const userId = useAuthStore((s) => s.user?.id);
+  const features = useRuntimeFeatures();
+  const enabled = Boolean(userId) &&
+    isRuntimeFeatureEnabled(features.data, RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN);
   const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ['account-settings', 'external-bindings', userId],
-    queryFn: async () => {
-      try {
-        return await listCurrentExternalBindings();
-      } catch (error) {
-        // The optional external login module omits its routes when disabled.
-        if ((error as { code?: number }).code === 40400) return [];
-        throw error;
-      }
-    },
+    queryFn: listCurrentExternalBindings,
+    enabled,
   });
+  if (features.isError && !features.data) {
+    return <LoadError name="第三方账号" retry={features.refetch} />;
+  }
+  if (!enabled) return null;
   if (isLoading) return <Skeleton active paragraph={false} />;
   if (isError) return <LoadError name="第三方账号" retry={refetch} />;
   if (!data.length) return null;

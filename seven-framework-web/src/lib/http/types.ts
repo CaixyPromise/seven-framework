@@ -112,6 +112,7 @@ export type RuntimeFeatureCode =
   | 'platform.control'
   | 'federation.hub'
   | 'federation.node'
+  | 'external.login'
   | 'docker.admin';
 
 export interface RuntimeFeatureSet {

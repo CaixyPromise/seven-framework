@@ -35,7 +35,7 @@ func TestResolveFeatureMatrix(t *testing.T) {
 }
 
 func TestKnown(t *testing.T) {
-	for _, code := range []Code{PlatformControl, FederationHub, FederationNode, DockerAdmin} {
+	for _, code := range []Code{PlatformControl, FederationHub, FederationNode, DockerAdmin, ExternalLogin} {
 		if !Known(code) {
 			t.Fatalf("expected known feature code %q", code)
 		}
@@ -53,5 +53,14 @@ func TestWithoutReturnsIndependentSet(t *testing.T) {
 	}
 	if !original.Enabled(DockerAdmin) {
 		t.Fatalf("original set was mutated: %v", original)
+	}
+}
+
+func TestExternalLoginMatchesModuleConfiguration(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		cfg := config.Config{ExternalLogin: config.ExternalLoginConfig{Enabled: enabled}}
+		if got := Resolve(cfg).Enabled(ExternalLogin); got != enabled {
+			t.Fatalf("external.login=%t, externalLogin.enabled=%t", got, enabled)
+		}
 	}
 }
