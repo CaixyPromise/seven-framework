@@ -181,6 +181,7 @@ func assertModuleNoErrorSemantics(t *testing.T, recorder *ut.ResponseRecorder) {
 }
 
 type moduleRouteService struct {
+	facade.IdentityBindingFacade
 	methods         []facade.LoginMethodRecord
 	listMethodCalls int
 }

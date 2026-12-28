@@ -31,6 +31,8 @@ type ManagedOIDCProviderFacade interface {
 }
 
 type IdentityBindingFacade interface {
+	UnlinkCurrentIdentity(context.Context, int64, int64, TrustedSource, stepup.ProofMetadata) error
+	CheckCurrentGrant(context.Context, int64, int64) (bool, error)
 	ListIdentities(ctx context.Context, query IdentityQuery) (*IdentityPage, error)
 	ListCurrentUserBindings(ctx context.Context, userID int64) ([]CurrentUserBinding, error)
 	UpdateIdentityStatus(ctx context.Context, actorID int64, identityID int64, req IdentityStatusRequest, proof stepup.ProofMetadata) error

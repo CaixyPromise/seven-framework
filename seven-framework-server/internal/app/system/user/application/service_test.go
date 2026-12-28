@@ -1708,3 +1708,12 @@ func TestExternalSubjectWithoutEmailRequiresManagedIdentity(t *testing.T) {
 		t.Fatalf("managed account without email: %v", err)
 	}
 }
+
+func TestSyncExternalProfilePreservesExistingUserDetails(t *testing.T) {
+	repo := &fakeRepository{byID: map[int64]*domain.SubjectRecord{1: {UserID: 1, NickName: "Owner", Email: "owner@example.com", Avatar: "local.png"}}}
+	svc := &Service{repo: repo}
+	err := svc.SyncExternalProfile(context.Background(), userfacade.SyncExternalProfileCommand{UserID: 1, NickName: "Other", UserEmail: "other@example.com", EmailVerified: true, UserAvatar: "other.png"})
+	if err != nil || repo.updatedNick != nil || repo.updatedAvatar != nil || repo.updatedEmail != "" {
+		t.Fatalf("external profile replaced local data: %v", err)
+	}
+}

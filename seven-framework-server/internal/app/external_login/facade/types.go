@@ -48,6 +48,7 @@ type StartExternalLoginResult struct {
 }
 
 type CompleteExternalCallbackRequest struct {
+	ProviderError  string          `json:"error,omitempty"`
 	ProviderCode   string          `json:"providerCode"`
 	Code           string          `json:"code"`
 	State          string          `json:"state"`
@@ -56,6 +57,7 @@ type CompleteExternalCallbackRequest struct {
 }
 
 type ExternalLoginResult struct {
+	Cancelled                bool   `json:"cancelled,omitempty"`
 	Authenticated            bool   `json:"authenticated"`
 	LoginTransactionID       string `json:"loginTransactionId,omitempty"`
 	UserID                   int64  `json:"userId,omitempty"`
@@ -230,21 +232,22 @@ type ManagedOIDCProviderCommand struct {
 }
 
 type CurrentUserBinding struct {
-	ProviderCode   string     `json:"providerCode"`
-	DisplayName    string     `json:"displayName"`
-	Icon           string     `json:"icon,omitempty"`
-	BindEnabled    bool       `json:"bindEnabled"`
-	Bound          bool       `json:"bound"`
-	IdentityID     int64      `json:"identityId,omitempty"`
-	ExternalLogin  string     `json:"externalLogin,omitempty"`
-	ExternalEmail  string     `json:"externalEmail,omitempty"`
-	EmailVerified  bool       `json:"emailVerified"`
-	AvatarURL      string     `json:"avatarUrl,omitempty"`
-	Status         int        `json:"status,omitempty"`
-	LastLoginAt    *time.Time `json:"lastLoginAt,omitempty"`
-	LastVerifiedAt *time.Time `json:"lastVerifiedAt,omitempty"`
-	BindURL        string     `json:"bindUrl,omitempty"`
-	SortOrder      int        `json:"sortOrder"`
+	NeedsAuthorization bool       `json:"needsAuthorization,omitempty"`
+	ProviderCode       string     `json:"providerCode"`
+	DisplayName        string     `json:"displayName"`
+	Icon               string     `json:"icon,omitempty"`
+	BindEnabled        bool       `json:"bindEnabled"`
+	Bound              bool       `json:"bound"`
+	IdentityID         int64      `json:"identityId,omitempty"`
+	ExternalLogin      string     `json:"externalLogin,omitempty"`
+	ExternalEmail      string     `json:"externalEmail,omitempty"`
+	EmailVerified      bool       `json:"emailVerified"`
+	AvatarURL          string     `json:"avatarUrl,omitempty"`
+	Status             int        `json:"status,omitempty"`
+	LastLoginAt        *time.Time `json:"lastLoginAt,omitempty"`
+	LastVerifiedAt     *time.Time `json:"lastVerifiedAt,omitempty"`
+	BindURL            string     `json:"bindUrl,omitempty"`
+	SortOrder          int        `json:"sortOrder"`
 }
 
 type IdentityStatusRequest struct {
@@ -297,6 +300,7 @@ type AcquireAccessTokenRequest struct {
 }
 
 type AccessTokenLease struct {
+	Version      int        `json:"-"`
 	TokenID      int64      `json:"tokenId"`
 	ProviderCode string     `json:"providerCode"`
 	IdentityID   int64      `json:"identityId"`

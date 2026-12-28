@@ -18,6 +18,7 @@ func TestTokenVaultEncryptsAndDecryptsTokenSet(t *testing.T) {
 	vault := NewTokenVaultService(repo, fakeSecretValueService{}, nil)
 	expiresAt := time.Date(2026, 6, 21, 13, 0, 0, 0, time.UTC)
 
+	vault.now = func() time.Time { return expiresAt.Add(-time.Minute) }
 	token, err := vault.StoreTokenSet(context.Background(), &domain.OAuthToken{
 		ProviderCode: "github",
 		IdentityID:   10,
@@ -368,4 +369,54 @@ func (f *fakeTokenVaultRepository) ListTokens(_ context.Context, query domain.To
 		items = append(items, item)
 	}
 	return items, int64(len(items)), nil
+}
+
+func TestAccessTokenExpiryBoundary(t *testing.T) {
+	ctx := context.Background()
+	expiry := time.Now().UTC().Truncate(time.Second)
+	for _, provider := range []string{"google", "github"} {
+		repo := newFakeTokenVaultRepository()
+		vault := NewTokenVaultService(repo, fakeSecretValueService{}, nil)
+		now := expiry.Add(-time.Second)
+		vault.now = func() time.Time { return now }
+		item, err := vault.StoreTokenSet(ctx, &domain.OAuthToken{ProviderCode: provider, IdentityID: 10, UserID: 20, TokenPurpose: domain.TokenPurposeLogin}, domain.TokenSet{AccessToken: "test", ExpiresAt: &expiry})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := facade.AcquireAccessTokenRequest{ProviderCode: provider, IdentityID: 10, UserID: 20, TokenPurpose: domain.TokenPurposeLogin}
+		if _, err = vault.AcquireAccessToken(ctx, req); err != nil {
+			t.Fatal(err)
+		}
+		now = expiry
+		if lease, err := vault.AcquireAccessToken(ctx, req); err == nil || lease != nil {
+			t.Fatal("expired token leased")
+		}
+		page, err := vault.ListTokenRecords(ctx, facade.TokenQuery{})
+		if err != nil || len(page.Records) != 1 || page.Records[0].Status != domain.TokenStatusExpired {
+			t.Fatal("expired token displayed as active")
+		}
+		item.AccessExpiresAt = nil
+		repo.tokens[item.ID] = *item
+		if lease, err := vault.AcquireAccessToken(ctx, req); err == nil || lease != nil {
+			t.Fatal("ignored encrypted expiration")
+		}
+	}
+}
+
+func TestScopeHashIgnoresOrderAndDuplicates(t *testing.T) {
+	if scopeHash([]string{"openid", "profile", "email"}) != scopeHash([]string{"email", "profile", "openid", "email"}) {
+		t.Fatal("equivalent grant created a new token key")
+	}
+}
+
+func (f *fakeTokenVaultRepository) ReplaceRevokedGrant(_ context.Context, item *domain.OAuthToken) (bool, error) {
+	for id, old := range f.tokens {
+		if old.ProviderCode == item.ProviderCode && old.IdentityID == item.IdentityID && old.TokenPurpose == item.TokenPurpose && old.UserID == item.UserID && old.ScopeHash == item.ScopeHash && old.Status != domain.TokenStatusActive {
+			item.ID = id
+			item.Version = old.Version + 1
+			f.tokens[id] = *item
+			return true, nil
+		}
+	}
+	return false, nil
 }

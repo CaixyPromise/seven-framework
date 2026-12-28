@@ -16,7 +16,6 @@ import (
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/stepup"
-	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xid"
 )
 
 func TestListLoginMethodsReturnsOnlyDisplayableEnabledProviders(t *testing.T) {
@@ -854,10 +853,6 @@ type serviceFixture struct {
 
 func newServiceFixture(t *testing.T) *serviceFixture {
 	t.Helper()
-	idGen, err := xid.New(1)
-	if err != nil {
-		t.Fatalf("id generator: %v", err)
-	}
 	repo := newFakeExternalLoginRepository()
 	cache := &fakeStateCache{}
 	driver := &fakeProviderDriver{
@@ -888,7 +883,6 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 			FailClosed:      true,
 		},
 		Transactor:             tx,
-		IDGen:                  idGen,
 		Repository:             repo,
 		StateCache:             cache,
 		Drivers:                drivers,
@@ -1593,4 +1587,52 @@ var _ TransactorPort = (*fakeTransactor)(nil)
 
 func (t *fakeTransactor) WithinConsistentTransaction(ctx context.Context, fn func(context.Context) error) error {
 	return t.WithinTransaction(ctx, fn)
+}
+
+func TestCallbackCancellationConsumesRequest(t *testing.T) {
+	for _, provider := range []string{"github", "google"} {
+		for _, bind := range []bool{false, true} {
+			fixture := newServiceFixture(t)
+			fixture.repo.providers[provider] = activeProvider(provider)
+			req := platformStartRequest(provider)
+			target := "/login"
+			if bind {
+				req.BindUserID = 123
+				target = "/account/settings?tab=security"
+			}
+			ctx := context.Background()
+			start, err := fixture.service.StartExternalLogin(ctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			callback := facade.CompleteExternalCallbackRequest{ProviderCode: provider, State: start.StateID, ProviderError: "access_denied"}
+			result, err := fixture.service.CompleteExternalCallback(ctx, callback)
+			if err != nil || result == nil || !result.Cancelled || result.Authenticated || result.RedirectURL != target || result.SessionCookieHeaderValue != "" || result.RefreshCookieHeaderValue != "" {
+				t.Fatalf("cancel %s bind=%v: %v", provider, bind, err)
+			}
+			callback.ProviderError = ""
+			callback.Code = "later"
+			if _, err = fixture.service.CompleteExternalCallback(ctx, callback); err == nil {
+				t.Fatal("cancelled request reused")
+			}
+		}
+	}
+}
+func (f *fakeExternalLoginRepository) OwnedIdentity(_ context.Context, user, id int64, _ bool) (*domain.ExternalIdentity, error) {
+	return f.identitiesByID[id], nil
+}
+func (f *fakeExternalLoginRepository) RevokeRejectedGrant(ctx context.Context, id int64, version int, now time.Time) (bool, error) {
+	return f.RevokeToken(ctx, id, now, "rejected")
+}
+
+func (f *fakeExternalLoginRepository) ReplaceRevokedGrant(_ context.Context, item *domain.OAuthToken) (bool, error) {
+	for id, old := range f.tokens {
+		if old.ProviderCode == item.ProviderCode && old.IdentityID == item.IdentityID && old.TokenPurpose == item.TokenPurpose && old.UserID == item.UserID && old.ScopeHash == item.ScopeHash && old.Status != domain.TokenStatusActive {
+			item.ID = id
+			item.Version = old.Version + 1
+			f.tokens[id] = *item
+			return true, nil
+		}
+	}
+	return false, nil
 }

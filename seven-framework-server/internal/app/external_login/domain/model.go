@@ -185,6 +185,7 @@ type IdentityQuery struct {
 }
 
 type TokenQuery struct {
+	AsOf         time.Time
 	ProviderCode string
 	IdentityID   *int64
 	UserID       *int64

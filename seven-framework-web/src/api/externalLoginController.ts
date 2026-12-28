@@ -164,6 +164,7 @@ export interface CurrentExternalBinding {
   icon?: string;
   bindEnabled: boolean;
   bound: boolean;
+  needsAuthorization?: boolean;
   identityId?: string | number;
   externalLogin?: string;
   externalEmail?: string;
@@ -399,6 +400,7 @@ function normalizeCurrentBinding(raw: unknown): CurrentExternalBinding {
     icon: source.icon ? String(source.icon) : undefined,
     bindEnabled: normalizeBool(source.bindEnabled),
     bound: normalizeBool(source.bound),
+    needsAuthorization: normalizeBool(source.needsAuthorization),
     identityId: source.identityId as string | number | undefined,
     externalLogin: source.externalLogin ? String(source.externalLogin) : undefined,
     externalEmail: source.externalEmail ? String(source.externalEmail) : undefined,
@@ -465,13 +467,14 @@ export async function listExternalLoginMethods(loginTransactionId?: string) {
 
 export async function completeExternalLoginCallback(
   providerCode: string,
-  params: { code: string; state: string; issuer?: string | null },
+  params: { code: string; state: string; error?: string; issuer?: string | null },
 ): Promise<ExternalLoginCallbackResult> {
   const query = new URLSearchParams();
-  query.set('code', params.code);
+  if (params.code) query.set('code', params.code);
+  if (params.error) query.set('error', params.error);
   query.set('state', params.state);
   if (params.issuer?.trim()) {
-    query.set('issuer', params.issuer.trim());
+    query.set('iss', params.issuer.trim());
   }
   const response = await request<ApiResponse<ExternalLoginCallbackResult>>(
     `/api/login/external/${encodeURIComponent(providerCode)}/callback?${query.toString()}`,
@@ -602,6 +605,14 @@ export async function updateExternalLoginIdentityStatus(
   );
   const result = unwrapApiData(response, '更新外部登录身份绑定状态失败');
   return result?.updated !== false;
+}
+
+export async function updateMyBinding(identityId: string | number, action: 'unlink' | 'check') {
+  const response = await request<ApiResponse<{ valid?: boolean; unlinked?: boolean }>>(
+    `/api/external-login/me/bindings/${encodeURIComponent(String(identityId))}/${action}`,
+    { method: 'POST' },
+  );
+  return unwrapApiData(response, '操作未完成，请重试');
 }
 
 export async function listCurrentExternalBindings(): Promise<CurrentExternalBinding[]> {

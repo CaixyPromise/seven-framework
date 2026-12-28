@@ -226,6 +226,9 @@ func TestRepositoryInsertIdentityPersistsValidatedIssuer(t *testing.T) {
 	if err := repo.InsertIdentity(context.Background(), identity, 1001); err != nil {
 		t.Fatalf("insert issuer identity: %v", err)
 	}
+	if identity.ID != 1 {
+		t.Fatal("missing database identity ID")
+	}
 	assertSQLExpectations(t, mock)
 }
 
@@ -405,4 +408,21 @@ func assertSQLExpectations(t *testing.T, mock sqlmock.Sqlmock) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
 	}
+}
+
+func TestPostgresInsertIdentityAndTokenUseReturnedIDs(t *testing.T) {
+	db, mock, repo := newExternalLoginRepositoryMock(t)
+	defer db.Close()
+	repo.postgres = true
+	mock.ExpectQuery("INSERT INTO sys_external_user_identity .*RETURNING id").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(71))
+	identity := &domain.ExternalIdentity{}
+	if err := repo.InsertIdentity(context.Background(), identity, 1); err != nil || identity.ID != 71 {
+		t.Fatalf("identity ID: %v", err)
+	}
+	mock.ExpectQuery("INSERT INTO sys_external_oauth_token .*RETURNING id").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(81))
+	token := &domain.OAuthToken{IdentityID: identity.ID}
+	if err := repo.InsertToken(context.Background(), token); err != nil || token.ID != 81 {
+		t.Fatalf("token ID: %v", err)
+	}
+	assertSQLExpectations(t, mock)
 }

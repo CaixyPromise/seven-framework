@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	credentialfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/credential/facade"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,12 +18,13 @@ import (
 	userfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/facade"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/stepup"
-	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xid"
 )
 
 const externalOAuthLoginMethod = "EXTERNAL_OAUTH"
 
 type RepositoryPort interface {
+	OwnedIdentity(ctx context.Context, userID, identityID int64, lock bool) (*domain.ExternalIdentity, error)
+	RevokeRejectedGrant(ctx context.Context, id int64, version int, now time.Time) (bool, error)
 	TokenVaultRepository
 	ListLoginMethods(ctx context.Context) ([]domain.Provider, error)
 	FindProvider(ctx context.Context, providerCode string) (*domain.Provider, error)
@@ -115,10 +118,12 @@ type TokenExchangeResult struct {
 	ExpectedNonce    string
 }
 
+type GrantChecker func(context.Context, string, string) (bool, error)
 type ServiceDeps struct {
+	Credentials            credentialfacade.UserCredentialFacade
+	CheckGrant             GrantChecker
 	Config                 config.ExternalLoginConfig
 	Transactor             TransactorPort
-	IDGen                  *xid.Generator
 	Repository             RepositoryPort
 	StateCache             StateCachePort
 	Drivers                DriverRegistryPort
@@ -135,9 +140,10 @@ type ServiceDeps struct {
 }
 
 type Service struct {
+	credentials            credentialfacade.UserCredentialFacade
+	checkGrant             GrantChecker
 	cfg                    config.ExternalLoginConfig
 	transactor             TransactorPort
-	idGen                  *xid.Generator
 	repo                   RepositoryPort
 	stateCache             StateCachePort
 	drivers                DriverRegistryPort
@@ -157,9 +163,9 @@ type Service struct {
 
 func NewService(deps ServiceDeps) *Service {
 	service := &Service{
+		credentials: deps.Credentials, checkGrant: deps.CheckGrant,
 		cfg:                    deps.Config,
 		transactor:             deps.Transactor,
-		idGen:                  deps.IDGen,
 		repo:                   deps.Repository,
 		stateCache:             deps.StateCache,
 		drivers:                deps.Drivers,
@@ -204,7 +210,38 @@ func (s *Service) ListProviderMethods(ctx context.Context, providerCode string) 
 }
 
 func (s *Service) AcquireAccessToken(ctx context.Context, req facade.AcquireAccessTokenRequest) (*facade.AccessTokenLease, error) {
-	return s.tokenVault.AcquireAccessToken(ctx, req)
+	lease, err := s.tokenVault.AcquireAccessToken(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if lease.ProviderCode != "google" && lease.ProviderCode != "github" {
+		return lease, nil
+	}
+	identity, err := s.currentIdentity(ctx, req.UserID, req.IdentityID, false)
+	if err != nil {
+		return nil, err
+	}
+	if identity.ProviderCode != lease.ProviderCode || lease.UserID != req.UserID || lease.IdentityID != req.IdentityID {
+		return nil, errGrantUnavailable
+	}
+	if s.checkGrant == nil {
+		return nil, errCheckUnavailable
+	}
+	valid, err := s.checkGrant(ctx, lease.ProviderCode, lease.AccessToken)
+	if err != nil {
+		return nil, errCheckUnavailable
+	}
+	if !valid {
+		updated, e := s.repo.RevokeRejectedGrant(ctx, lease.TokenID, lease.Version, s.now())
+		if e != nil {
+			return nil, e
+		}
+		if !updated {
+			return nil, errCheckUnavailable
+		}
+		return nil, errGrantUnavailable
+	}
+	return lease, nil
 }
 
 func (s *Service) RefreshToken(context.Context, int64) error {
@@ -344,5 +381,6 @@ func scopeHash(scopes []string) string {
 	for i := range normalized {
 		normalized[i] = strings.TrimSpace(normalized[i])
 	}
-	return hashString(strings.Join(normalized, " "))
+	slices.Sort(normalized)
+	return hashString(strings.Join(slices.Compact(normalized), " "))
 }

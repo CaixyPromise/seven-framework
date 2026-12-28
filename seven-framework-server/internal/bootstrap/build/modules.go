@@ -252,6 +252,7 @@ func Modules(deps bootstrapruntime.ModuleDeps) ([]core.Module, error) {
 	}
 
 	externalLoginModule, externalLoginFacades, err := externallogin.Install(deps, externallogin.Dependencies{
+		Credentials:              credentialFacade,
 		Subjects:                 userFacades.Subjects,
 		Profiles:                 userFacades.Profiles,
 		AuthorizationSessions:    ssoFacades.AuthorizationSessions,

@@ -128,7 +128,10 @@ func (s *Service) CompleteExternalCallback(ctx context.Context, req facade.Compl
 		return nil, err
 	}
 	if state == nil {
-		return nil, apperrors.ObjectState("外部登录state无效或已使用")
+		return nil, apperrors.ObjectState("授权请求已失效，请重新发起授权")
+	}
+	if s.stateCache != nil {
+		_ = s.stateCache.Delete(ctx, state.StateID)
 	}
 	if state.ProviderCode != provider.ProviderCode {
 		return nil, apperrors.ObjectState("外部登录provider不匹配")
@@ -139,8 +142,18 @@ func (s *Service) CompleteExternalCallback(ctx context.Context, req facade.Compl
 	if strings.TrimSpace(state.Issuer) != "" && strings.TrimSpace(req.Issuer) != "" && strings.TrimSpace(state.Issuer) != strings.TrimSpace(req.Issuer) {
 		return nil, apperrors.ObjectState("外部登录issuer不匹配")
 	}
-	if s.stateCache != nil {
-		_ = s.stateCache.Delete(ctx, state.StateID)
+	if req.ProviderError != "" {
+		if req.ProviderError != "access_denied" || strings.TrimSpace(req.Code) != "" {
+			return nil, apperrors.Operation("授权未完成，请重试")
+		}
+		target := "/login"
+		if state.BindUserID > 0 {
+			target = "/account/settings?tab=security"
+		}
+		return &facade.ExternalLoginResult{Cancelled: true, RedirectURL: target}, nil
+	}
+	if strings.TrimSpace(req.Code) == "" {
+		return nil, apperrors.Params("授权信息不完整，请重试")
 	}
 	secrets, err := s.decryptLoginStateSecrets(ctx, *state, provider.ProtocolType)
 	if err != nil {
@@ -205,6 +218,9 @@ func (s *Service) CompleteExternalCallback(ctx context.Context, req facade.Compl
 		identity, txErr = s.resolveOrAutoBindIdentity(txCtx, state, *provider, *profile)
 		if txErr != nil || identity == nil {
 			return txErr
+		}
+		if identity.Status == domain.IdentityStatusUnlinked {
+			return apperrors.ObjectState("该账号已解绑，请使用其他方式登录")
 		}
 		if identity.Status != domain.IdentityStatusActive {
 			return apperrors.ObjectState("外部账号已禁用")
@@ -359,7 +375,18 @@ func (s *Service) completeCurrentUserBinding(ctx context.Context, state *domain.
 			if identity.UserID != state.BindUserID {
 				return apperrors.Operation("该外部账号已绑定其他用户")
 			}
-			if identity.Status != domain.IdentityStatusActive {
+			if identity.Status == domain.IdentityStatusUnlinked && !isManagedProvider(&provider) {
+				if !state.CreateTime.After(identity.UpdateTime) {
+					return apperrors.ObjectState("请重新发起绑定")
+				}
+				changed, e := s.repo.UpdateIdentityStatus(txCtx, identity.ID, domain.IdentityStatusActive, state.BindUserID, now)
+				if e != nil {
+					return e
+				}
+				if !changed {
+					return apperrors.ObjectState("绑定状态已变化，请刷新")
+				}
+			} else if identity.Status != domain.IdentityStatusActive {
 				return apperrors.ObjectState("外部账号已禁用")
 			}
 			if txErr := s.repo.TouchIdentityLogin(txCtx, identity.ID, profile, now); txErr != nil {
@@ -367,7 +394,6 @@ func (s *Service) completeCurrentUserBinding(ctx context.Context, state *domain.
 			}
 		} else {
 			identity = &domain.ExternalIdentity{
-				ID:              s.nextID(),
 				ProviderCode:    provider.ProviderCode,
 				ExternalIssuer:  identityIssuer(provider),
 				ExternalSubject: profile.Subject,
@@ -507,7 +533,6 @@ func (s *Service) resolveOrAutoBindIdentity(ctx context.Context, state *domain.L
 	}
 	now := s.now()
 	identity = &domain.ExternalIdentity{
-		ID:              s.nextID(),
 		ProviderCode:    provider.ProviderCode,
 		ExternalIssuer:  issuer,
 		ExternalSubject: profile.Subject,
@@ -580,7 +605,7 @@ func providerOperationError(providerCode string, stage string, err error) error 
 	case "账号资料获取":
 		return apperrors.Operation("获取" + name + "账号资料失败，请稍后重试")
 	case "授权码交换":
-		return apperrors.Operation(name + "授权码交换失败，请重新发起登录")
+		return apperrors.Operation(name + " 授权未完成，请重新授权")
 	default:
 		return apperrors.Operation(name + "外部登录请求失败，请稍后重试")
 	}
@@ -715,13 +740,6 @@ func (s *Service) randomToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func (s *Service) nextID() int64 {
-	if s.idGen == nil {
-		return s.now().UnixNano()
-	}
-	return s.idGen.NextID()
 }
 
 func ptrTime(value time.Time) *time.Time {

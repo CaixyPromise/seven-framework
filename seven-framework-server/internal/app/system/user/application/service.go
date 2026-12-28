@@ -547,12 +547,12 @@ func (s *Service) SyncExternalProfile(ctx context.Context, command userfacade.Sy
 		nickName = strings.TrimSpace(command.ExternalLogin)
 	}
 	var nickNameToStore *string
-	if nickName != "" && nickName != strings.TrimSpace(record.NickName) {
+	if nickName != "" && strings.TrimSpace(record.NickName) == "" {
 		nickNameToStore = &nickName
 	}
 	avatar := strings.TrimSpace(command.UserAvatar)
 	var avatarToStore *string
-	if avatar != "" && avatar != strings.TrimSpace(record.Avatar) {
+	if avatar != "" && strings.TrimSpace(record.Avatar) == "" {
 		avatarToStore = &avatar
 	}
 	if err := s.repo.UpdateProfile(ctx, command.UserID, nickNameToStore, nil, avatarToStore, nil); err != nil {
@@ -560,7 +560,7 @@ func (s *Service) SyncExternalProfile(ctx context.Context, command userfacade.Sy
 	}
 
 	email := strings.ToLower(strings.TrimSpace(command.UserEmail))
-	if !command.EmailVerified || email == "" || email == strings.ToLower(strings.TrimSpace(record.Email)) {
+	if !command.EmailVerified || email == "" || strings.TrimSpace(record.Email) != "" {
 		return nil
 	}
 	if !s.domain.ValidateEmail(email) {

@@ -134,6 +134,7 @@ export interface RuntimeFeatures {
 }
 
 export interface ExternalLoginCallbackResult {
+  cancelled?: boolean;
   authenticated?: boolean;
   externalIdentityId?: string | number;
   loginTransactionId?: string;

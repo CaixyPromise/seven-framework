@@ -445,19 +445,22 @@ func (r *Repository) InsertIdentity(ctx context.Context, item *domain.ExternalId
 	if err != nil {
 		return err
 	}
-	_, err = exec.ExecContext(ctx, r.rebind(exec, `
+	query := `
 INSERT INTO sys_external_user_identity (
     providerCode, externalIssuer, externalSubject, userId, externalLogin, externalEmail, emailVerified, displayName,
     avatarUrl, profileJson, status, firstLinkedAt, lastLoginAt, lastVerifiedAt, metadataJson,
     creatorId, updaterId, isDeleted
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`),
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+	args := []any{
 		item.ProviderCode, nullIfBlank(item.ExternalIssuer), item.ExternalSubject, item.UserID, nullIfBlank(item.ExternalLogin), nullIfBlank(item.ExternalEmail),
 		boolToInt(item.EmailVerified), nullIfBlank(item.DisplayName), nullIfBlank(item.AvatarURL), nullIfBlank(item.ProfileJSON),
 		item.Status, item.FirstLinkedAt, item.LastLoginAt, item.LastVerifiedAt, nullIfBlank(item.MetadataJSON), actorID, actorID,
-	)
+	}
+	id, err := r.insertReturningID(ctx, exec, query, args...)
 	if err != nil {
 		return fmt.Errorf("insert external identity: %w", err)
 	}
+	item.ID = id
 	return nil
 }
 
@@ -551,16 +554,22 @@ func (r *Repository) TouchIdentityLogin(ctx context.Context, identityID int64, p
 	if err != nil {
 		return err
 	}
-	_, err = exec.ExecContext(ctx, r.rebind(exec, `
+	result, err := exec.ExecContext(ctx, r.rebind(exec, `
 UPDATE sys_external_user_identity
 SET externalLogin = ?, externalEmail = ?, emailVerified = ?, displayName = ?, avatarUrl = ?,
     profileJson = ?, lastLoginAt = ?, lastVerifiedAt = ?, updateTime = ?
-WHERE id = ? AND isDeleted = 0`),
+WHERE id = ? AND isDeleted = 0 AND status = 0`),
 		nullIfBlank(profile.Login), nullIfBlank(profile.Email), boolToInt(profile.EmailVerified), nullIfBlank(profile.DisplayName),
 		nullIfBlank(profile.AvatarURL), nullIfBlank(profile.RawProfile), now, now, now, identityID,
 	)
 	if err != nil {
 		return fmt.Errorf("touch external identity login: %w", err)
+	}
+	if n, e := result.RowsAffected(); e != nil || n == 0 {
+		var active int
+		if e := exec.QueryRowxContext(ctx, r.rebind(exec, "SELECT 1 FROM sys_external_user_identity WHERE id=? AND status=0 AND isDeleted=0 FOR UPDATE"), identityID).Scan(&active); e != nil {
+			return e
+		}
 	}
 	return nil
 }
@@ -625,19 +634,22 @@ func (r *Repository) InsertToken(ctx context.Context, item *domain.OAuthToken) e
 	if err != nil {
 		return err
 	}
-	_, err = exec.ExecContext(ctx, r.rebind(exec, `
+	query := `
 INSERT INTO sys_external_oauth_token (
     providerCode, identityId, userId, tokenPurpose, scopeJson, scopeHash, tokenSetCiphertext,
     tokenSetEdek, tokenSetWrapKeyRef, accessExpiresAt, refreshExpiresAt, lastRefreshAt,
     revokedAt, status, version, metadataJson, isDeleted
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`),
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+	args := []any{
 		item.ProviderCode, item.IdentityID, item.UserID, item.TokenPurpose, nullIfBlank(jsonString(item.Scopes)),
 		item.ScopeHash, item.TokenSetCiphertext, item.TokenSetEDEK, item.TokenSetWrapKeyRef, item.AccessExpiresAt,
 		item.RefreshExpiresAt, item.LastRefreshAt, item.RevokedAt, item.Status, item.Version, nullIfBlank(item.MetadataJSON),
-	)
+	}
+	id, err := r.insertReturningID(ctx, exec, query, args...)
 	if err != nil {
 		return fmt.Errorf("insert external oauth token: %w", err)
 	}
+	item.ID = id
 	return nil
 }
 
@@ -870,7 +882,13 @@ func buildTokenWhere(query domain.TokenQuery) (string, []any) {
 		parts = append(parts, "t.tokenPurpose = ?")
 		args = append(args, value)
 	}
-	if query.Status != nil {
+	if query.Status != nil && !query.AsOf.IsZero() && *query.Status == domain.TokenStatusExpired {
+		parts = append(parts, "(t.status = ? OR (t.status = ? AND t.accessExpiresAt <= ?))")
+		args = append(args, domain.TokenStatusExpired, domain.TokenStatusActive, query.AsOf)
+	} else if query.Status != nil && !query.AsOf.IsZero() && *query.Status == domain.TokenStatusActive {
+		parts = append(parts, "t.status = ? AND (t.accessExpiresAt IS NULL OR t.accessExpiresAt > ?)")
+		args = append(args, domain.TokenStatusActive, query.AsOf)
+	} else if query.Status != nil {
 		parts = append(parts, "t.status = ?")
 		args = append(args, *query.Status)
 	}
@@ -1095,4 +1113,84 @@ func boolToInt(value bool) int {
 		return 1
 	}
 	return 0
+}
+
+func (r *Repository) insertReturningID(ctx context.Context, exec store.SQLX, query string, args ...any) (int64, error) {
+	if r.postgres {
+		var id int64
+		err := exec.QueryRowxContext(ctx, r.rebind(exec, query+" RETURNING id"), args...).Scan(&id)
+		return id, err
+	}
+	result, err := exec.ExecContext(ctx, r.rebind(exec, query), args...)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+func (r *Repository) OwnedIdentity(ctx context.Context, userID, id int64, lock bool) (*domain.ExternalIdentity, error) {
+	exec, err := r.requireExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	const owned = identitySelectSQL + " FROM sys_external_user_identity WHERE userId=? AND id=? AND status=0 AND isDeleted=0"
+	var row identityRow
+	if lock {
+		err = sqlx.GetContext(ctx, exec, &row, r.rebind(exec, owned+" FOR UPDATE"), userID, id)
+	} else {
+		err = sqlx.GetContext(ctx, exec, &row, r.rebind(exec, owned), userID, id)
+	}
+	if err == sql.ErrNoRows {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	item := mapIdentityRow(row)
+	return &item, nil
+}
+
+// A delayed provider response must not revoke a newer authorization.
+func (r *Repository) RevokeRejectedGrant(ctx context.Context, id int64, version int, now time.Time) (bool, error) {
+	exec, err := r.requireExecutor(ctx)
+	if err != nil {
+		return false, err
+	}
+	result, err := exec.ExecContext(ctx, r.rebind(exec, `UPDATE sys_external_oauth_token SET revokedAt=?,status=?,version=version+1,updateTime=? WHERE id=? AND version=? AND status=? AND revokedAt IS NULL AND isDeleted=0`), now, domain.TokenStatusRevoked, now, id, version, domain.TokenStatusActive)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == 1, err
+}
+
+// ReplaceRevokedGrant is only called after a fresh OAuth exchange. Refreshes use UpdateTokenSet.
+func (r *Repository) ReplaceRevokedGrant(ctx context.Context, item *domain.OAuthToken) (bool, error) {
+	exec, err := r.requireExecutor(ctx)
+	if err != nil {
+		return false, err
+	}
+	var id int64
+	var version int
+	err = exec.QueryRowxContext(ctx, r.rebind(exec, `SELECT id, version FROM sys_external_oauth_token
+ WHERE providerCode=? AND userId=? AND identityId=? AND tokenPurpose=? AND scopeHash=? AND status<>? AND isDeleted=0 FOR UPDATE`),
+		item.ProviderCode, item.UserID, item.IdentityID, item.TokenPurpose, item.ScopeHash, domain.TokenStatusActive).Scan(&id, &version)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	result, err := exec.ExecContext(ctx, r.rebind(exec, `UPDATE sys_external_oauth_token
+ SET tokenSetCiphertext=?,tokenSetEdek=?,tokenSetWrapKeyRef=?,accessExpiresAt=?,refreshExpiresAt=?,
+ lastRefreshAt=NULL,revokedAt=NULL,metadataJson=?,status=?,version=version+1,updateTime=CURRENT_TIMESTAMP
+ WHERE id=? AND version=? AND status<>? AND isDeleted=0`), item.TokenSetCiphertext, item.TokenSetEDEK, item.TokenSetWrapKeyRef, item.AccessExpiresAt, item.RefreshExpiresAt, nullIfBlank(item.MetadataJSON), domain.TokenStatusActive, id, version, domain.TokenStatusActive)
+	if err != nil {
+		return false, err
+	}
+	if n, e := result.RowsAffected(); e != nil || n != 1 {
+		return false, fmt.Errorf("external grant changed during reauthorization")
+	}
+	item.ID = id
+	item.Version = version + 1
+	return true, nil
 }

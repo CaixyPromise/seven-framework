@@ -4,7 +4,9 @@ import { SettingsRow, LoadError } from './SettingsRow';
 import { useRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
 import { isRuntimeFeatureEnabled, RUNTIME_FEATURE_CODES } from '@/lib/navigation/runtimeFeaturePolicy';
 import { useAuthStore } from '@/store/auth';
-import { Button, Skeleton, Tag } from 'antd';
+import { useState } from 'react';
+import { isChallengeRetryError } from '@/lib/http/challenge-orchestrator';
+import { App, Button, Popconfirm, Skeleton, Space, Tag } from 'antd';
 import {
   GithubOutlined,
   GoogleOutlined,
@@ -13,6 +15,7 @@ import {
 import { useQuery } from '@tanstack/react-query';
 import {
   listCurrentExternalBindings,
+  updateMyBinding,
   type CurrentExternalBinding,
 } from '@/api/externalLoginController';
 import PixelAvatar from '@/components/user/PixelAvatar';
@@ -40,6 +43,57 @@ function buildBindUrl(item: CurrentExternalBinding) {
   const url = new URL(normalized, window.location.origin);
   url.searchParams.set('redirectAfterLogin', '/account/settings?tab=security');
   return `${url.pathname}${url.search}`;
+}
+
+function BindingActions({ item, refresh }: { item: CurrentExternalBinding; refresh: () => void }) {
+  const { message } = App.useApp();
+  const [busy, setBusy] = useState<'check' | 'unlink'>();
+  const [expired, setExpired] = useState(Boolean(item.needsAuthorization));
+  if (!item.bound) {
+    return <Button disabled={!item.bindEnabled} onClick={() => window.location.assign(buildBindUrl(item))}>
+      {item.bindEnabled ? '绑定账号' : '暂不可用'}
+    </Button>;
+  }
+  const id = item.identityId;
+  if (!id || !['github', 'google'].includes(item.providerCode)) return <Tag color="success">已绑定</Tag>;
+  const run = async (action: 'check' | 'unlink') => {
+    setBusy(action);
+    try {
+      const result = await updateMyBinding(id, action);
+      if (action === 'unlink' && result.unlinked) {
+        message.success('已解除绑定');
+        refresh();
+      } else if (action === 'check') {
+        setExpired(result.valid === false);
+        if (result.valid) message.success('授权有效');
+      }
+    } catch (error) {
+      if (!isChallengeRetryError(error, 'CHALLENGE_CANCELLED')) {
+        message.error(error instanceof Error ? error.message : '操作未完成，请重试');
+      }
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  return (
+    <Space size={4} wrap>
+      {expired ? (
+        <Button type="primary" disabled={!!busy} onClick={() => window.location.assign(buildBindUrl(item))}>
+          重新授权
+        </Button>
+      ) : (
+        <Button type="link" loading={busy === 'check'} disabled={!!busy} onClick={() => void run('check')}>
+          检查授权
+        </Button>
+      )}
+      <Popconfirm title={`解除 ${item.displayName || item.providerCode} 绑定？`}
+        description="通过此账号登录的设备将退出。重新绑定后可再次使用。"
+        okText="解除绑定" cancelText="取消" okButtonProps={{ danger: true }}
+        onConfirm={() => { void run('unlink'); }}>
+        <Button danger type="text" loading={busy === 'unlink'} disabled={!!busy}>解绑</Button>
+      </Popconfirm>
+    </Space>
+  );
 }
 
 export default function ExternalBindingsCard() {
@@ -71,17 +125,14 @@ export default function ExternalBindingsCard() {
           title={item.displayName || item.providerCode}
           detail={item.bound ? (
             <>
-              {item.externalLogin || item.externalEmail}
+              {item.providerCode === 'google' && item.externalEmail ? item.externalEmail : item.externalLogin || item.externalEmail}
               {item.emailVerified && <span> · 邮箱已验证</span>}
               {(item.lastVerifiedAt || item.lastLoginAt) &&
                 <div>最近同步 {formatTime(item.lastVerifiedAt || item.lastLoginAt)}</div>}
             </>
           ) : undefined}>
-          {item.bound ? <Tag color="success">已绑定</Tag> : (
-            <Button disabled={!item.bindEnabled} onClick={() => window.location.assign(buildBindUrl(item))}>
-              {item.bindEnabled ? '绑定账号' : '暂不可用'}
-            </Button>
-          )}
+          <BindingActions key={`${userId}-${item.identityId}-${item.lastVerifiedAt}-${item.needsAuthorization}`} item={item}
+            refresh={() => { void refetch(); }} />
         </SettingsRow>
       ))}
     </section>

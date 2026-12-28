@@ -205,7 +205,9 @@ func (s *Service) ListCurrentUserBindings(ctx context.Context, userID int64) ([]
 	}
 	identityByProvider := make(map[string]domain.ExternalIdentity, len(identities))
 	for _, identity := range identities {
-		identityByProvider[identity.ProviderCode] = identity
+		if _, exists := identityByProvider[identity.ProviderCode]; !exists && identity.Status != domain.IdentityStatusUnlinked {
+			identityByProvider[identity.ProviderCode] = identity
+		}
 	}
 	result := make([]facade.CurrentUserBinding, 0, len(providers))
 	for _, provider := range providers {
@@ -222,6 +224,14 @@ func (s *Service) ListCurrentUserBindings(ctx context.Context, userID int64) ([]
 		}
 		if identity, ok := identityByProvider[provider.ProviderCode]; ok {
 			item.Bound = identity.Status == domain.IdentityStatusActive
+			if item.Bound && (provider.ProviderCode == "github" || provider.ProviderCode == "google") {
+				status := domain.TokenStatusActive
+				_, total, e := s.repo.ListTokens(ctx, domain.TokenQuery{UserID: &userID, IdentityID: &identity.ID, ProviderCode: provider.ProviderCode, TokenPurpose: domain.TokenPurposeLogin, Status: &status, AsOf: s.now(), Current: 1, PageSize: 1})
+				if e != nil {
+					return nil, e
+				}
+				item.NeedsAuthorization = total == 0
+			}
 			item.IdentityID = identity.ID
 			item.ExternalLogin = identity.ExternalLogin
 			item.ExternalEmail = identity.ExternalEmail
@@ -262,25 +272,28 @@ func (s *Service) UpdateIdentityStatus(ctx context.Context, actorID int64, ident
 		return err
 	}
 	return s.withTransaction(ctx, func(txCtx context.Context) error {
-		affected, err := s.repo.UpdateIdentityStatus(txCtx, identityID, status, actorID, s.now())
-		if err != nil {
-			return err
-		}
-		if !affected {
-			return apperrors.ObjectState("外部身份状态未变更")
-		}
-		if status == domain.IdentityStatusDisabled || status == domain.IdentityStatusUnlinked {
-			if s.sessions != nil {
-				if _, err := s.sessions.RevokeSessionsByExternalIdentity(txCtx, identityID); err != nil {
-					return err
-				}
-			}
-			if _, err := s.repo.RevokeTokensByIdentity(txCtx, identityID, s.now(), req.Reason); err != nil {
+		return s.changeIdentityStatus(txCtx, actorID, identityID, status, req.Reason)
+	})
+}
+func (s *Service) changeIdentityStatus(txCtx context.Context, actorID, identityID int64, status int, reason string) error {
+	affected, err := s.repo.UpdateIdentityStatus(txCtx, identityID, status, actorID, s.now())
+	if err != nil {
+		return err
+	}
+	if !affected {
+		return apperrors.ObjectState("外部身份状态未变更")
+	}
+	if status == domain.IdentityStatusDisabled || status == domain.IdentityStatusUnlinked {
+		if s.sessions != nil {
+			if _, err := s.sessions.RevokeSessionsByExternalIdentity(txCtx, identityID); err != nil {
 				return err
 			}
 		}
-		return nil
-	})
+		if _, err := s.repo.RevokeTokensByIdentity(txCtx, identityID, s.now(), reason); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func providerFromSaveRequest(req facade.ProviderSaveRequest, code string) domain.Provider {

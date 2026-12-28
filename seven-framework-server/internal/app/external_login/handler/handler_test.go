@@ -190,6 +190,7 @@ func splitPermissions(raw string) []string {
 }
 
 type fakeExternalLoginService struct {
+	facade.IdentityBindingFacade
 	methods                []facade.LoginMethodRecord
 	start                  *facade.StartExternalLoginResult
 	result                 *facade.ExternalLoginResult

@@ -25,7 +25,7 @@ const PROVIDER_BRANDING: Record<string, { label: string; icon: React.ReactNode }
   google: { label: 'Google', icon: <GoogleOutlined /> },
 };
 
-type LandingStage = 'processing' | 'success' | 'error';
+type LandingStage = 'processing' | 'success' | 'cancelled' | 'error';
 
 type DiagnosticPayload = {
   code?: number;
@@ -95,8 +95,8 @@ function readCallbackSnapshot(providerCode: string): CallbackSnapshot {
   const query = new URLSearchParams(window.location.search);
   const code = query.get('code')?.trim() || '';
   const state = query.get('state')?.trim() || '';
-  const issuer = query.get('issuer');
-  const error = query.get('error_description') || query.get('error') || '';
+  const issuer = query.get('iss') || query.get('issuer');
+  const error = query.get('error') === 'access_denied' ? 'access_denied' : query.has('error') ? 'failed' : '';
   if (code || state || error) {
     activeCallbackSnapshot = { code, error, issuer, providerCode, state };
     return activeCallbackSnapshot;
@@ -112,6 +112,7 @@ export default function OAuthLandingPage() {
   const params = useParams();
   const providerCode = sanitizeProviderCode(params.providerCode);
   const providerLabel = PROVIDER_BRANDING[providerCode]?.label || '第三方账号';
+  const [returnToSecurity, setReturnToSecurity] = useState(false);
   const [stage, setStage] = useState<LandingStage>('processing');
   const [statusText, setStatusText] = useState('正在建立安全登录通道...');
   const [diagnostic, setDiagnostic] = useState<DiagnosticPayload | null>(null);
@@ -308,11 +309,8 @@ export default function OAuthLandingPage() {
         callbackKey = `${providerCode}:${code}:${state}`;
         clearSensitiveQuery();
 
-        if (protocolError) {
-          throw new Error(protocolError);
-        }
-        if (!code || !state) {
-          throw new Error('OAuth 回调参数不完整');
+        if ((!code && !protocolError) || !state) {
+          throw new Error('授权信息不完整，请重试');
         }
         if (handledRef.current || processedCallbackKeys.has(callbackKey)) {
           return;
@@ -321,7 +319,14 @@ export default function OAuthLandingPage() {
         processedCallbackKeys.add(callbackKey);
 
         setStatusText(`正在完成 ${providerLabel} 登录...`);
-        const result = await completeExternalLoginCallback(providerCode, { code, state, issuer });
+        const result = await completeExternalLoginCallback(providerCode, {
+          code, state, issuer, error: protocolError,
+        });
+        if (result?.cancelled) {
+          setReturnToSecurity(result.redirectUrl === '/account/settings?tab=security');
+          setStage('cancelled');
+          return;
+        }
         if (!result?.authenticated || !result.redirectUrl) {
           throw new Error('外部登录结果不完整');
         }
@@ -454,6 +459,16 @@ export default function OAuthLandingPage() {
               </motion.div>
             ) : null}
 
+            {stage === 'cancelled' ? (
+              <div key="cancelled">
+                <Title level={3}>已取消授权</Title>
+                <Button type="primary" className="oauth-primary"
+                  onClick={() => navigate(returnToSecurity ? '/account/settings?tab=security' : '/login', { replace: true })}
+                >
+                  {returnToSecurity ? '返回账号安全' : '返回登录'}
+                </Button>
+              </div>
+            ) : null}
             {stage === 'error' ? (
               <motion.div
                 key="error"
@@ -474,7 +489,6 @@ export default function OAuthLandingPage() {
                   title="外部登录失败"
                   description={diagnostic?.message || '外部登录回调失败'}
                 />
-                {diagnosticJson ? <pre className="oauth-diagnostic">{diagnosticJson}</pre> : null}
                 <div className="oauth-actions">
                   <Space wrap>
                     <Button
@@ -499,7 +513,7 @@ export default function OAuthLandingPage() {
           </AnimatePresence>
 
           <div style={{ marginTop: 24, textAlign: 'center' }}>
-            <Text type="secondary">请勿关闭当前页面</Text>
+            {stage === 'processing' && <Text type="secondary">请勿关闭当前页面</Text>}
           </div>
         </motion.div>
       </div>

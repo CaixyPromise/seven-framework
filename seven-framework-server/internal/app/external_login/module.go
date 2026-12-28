@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	credentialfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/credential/facade"
 	"io"
 	"net/http"
 	"strconv"
@@ -33,6 +34,7 @@ import (
 )
 
 type Dependencies struct {
+	Credentials              credentialfacade.UserCredentialFacade
 	Subjects                 userfacade.SubjectFacade
 	Profiles                 userfacade.ProfileFacade
 	AuthorizationSessions    ssofacade.AuthorizationSessionFacade
@@ -111,9 +113,9 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 		oidcDriver,
 	)
 	service := externalapp.NewService(externalapp.ServiceDeps{
+		Credentials: refs.Credentials, CheckGrant: drivers.NewGrantChecker(httpClient),
 		Config:                 deps.Config.ExternalLogin,
 		Transactor:             deps.Infra.Transactor,
-		IDGen:                  deps.IDGen,
 		Repository:             repositoryAdapter{Repository: repository},
 		StateCache:             externallogininfra.NewStateCache(deps.Infra.CacheMgr),
 		Drivers:                driverRegistryAdapter{registry: registry},
@@ -231,6 +233,8 @@ func (m *Module) MountPublic(engine route.IRouter) {
 	engine.GET("/login/external/:providerCode/start", m.handler.StartExternalLogin)
 	engine.GET("/login/external/:providerCode/callback", m.handler.CompleteExternalCallback)
 	engine.GET("/external-login/me/bindings", m.handler.ListCurrentUserBindings)
+	engine.POST("/external-login/me/bindings/:identityId/unlink", m.wrapOperation(adminfacade.OperationLogSpec{Operation: adminfacade.OperationTypeOther, Description: "解除第三方账号绑定"}, m.handler.UnlinkCurrentIdentity))
+	engine.POST("/external-login/me/bindings/:identityId/check", m.handler.CheckCurrentGrant)
 	engine.GET("/external-login/me/:providerCode/start", m.handler.StartCurrentUserBinding)
 
 	adminGate := func(handler app.HandlerFunc) app.HandlerFunc {

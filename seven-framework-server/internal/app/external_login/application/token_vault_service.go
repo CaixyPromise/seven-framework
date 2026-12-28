@@ -15,6 +15,7 @@ import (
 const tokenRefreshLockTTL = 30 * time.Second
 
 type TokenVaultRepository interface {
+	ReplaceRevokedGrant(context.Context, *domain.OAuthToken) (bool, error)
 	InsertToken(ctx context.Context, item *domain.OAuthToken) error
 	FindActiveToken(ctx context.Context, providerCode string, identityID int64, userID int64, tokenPurpose string, scopeHash string) (*domain.OAuthToken, error)
 	UpdateTokenSet(ctx context.Context, item *domain.OAuthToken, expectedVersion int) (bool, error)
@@ -97,6 +98,11 @@ func (s *TokenVaultService) StoreTokenSet(ctx context.Context, item *domain.OAut
 		}
 		return &copy, nil
 	}
+	if replaced, err := s.repo.ReplaceRevokedGrant(ctx, &copy); err != nil {
+		return nil, err
+	} else if replaced {
+		return &copy, nil
+	}
 	if err := s.repo.InsertToken(ctx, &copy); err != nil {
 		return nil, err
 	}
@@ -124,11 +130,15 @@ func (s *TokenVaultService) AcquireAccessToken(ctx context.Context, req facade.A
 		return nil, err
 	}
 	if len(items) == 0 {
-		return nil, fmt.Errorf("active external oauth token is not available")
+		return nil, errGrantUnavailable
 	}
 	item := items[0]
 	if item.Status != domain.TokenStatusActive || item.RevokedAt != nil {
-		return nil, fmt.Errorf("external oauth token is not active")
+		return nil, errGrantUnavailable
+	}
+	now := s.now()
+	if item.AccessExpiresAt != nil && !now.Before(*item.AccessExpiresAt) {
+		return nil, errGrantUnavailable
 	}
 	tokenSet, err := s.decryptTokenSet(ctx, item)
 	if err != nil {
@@ -137,15 +147,22 @@ func (s *TokenVaultService) AcquireAccessToken(ctx context.Context, req facade.A
 	if strings.TrimSpace(tokenSet.AccessToken) == "" {
 		return nil, fmt.Errorf("external oauth access token is empty")
 	}
+	expires := tokenSet.ExpiresAt
+	if expires == nil || (item.AccessExpiresAt != nil && item.AccessExpiresAt.Before(*expires)) {
+		expires = item.AccessExpiresAt
+	}
+	if expires != nil && !now.Before(*expires) {
+		return nil, errGrantUnavailable
+	}
 	return &facade.AccessTokenLease{
-		TokenID:      item.ID,
+		TokenID: item.ID, Version: item.Version,
 		ProviderCode: item.ProviderCode,
 		IdentityID:   item.IdentityID,
 		UserID:       item.UserID,
 		AccessToken:  tokenSet.AccessToken,
 		TokenType:    tokenSet.TokenType,
 		Scopes:       append([]string(nil), tokenSet.Scopes...),
-		ExpiresAt:    tokenSet.ExpiresAt,
+		ExpiresAt:    expires,
 	}, nil
 }
 
@@ -155,6 +172,7 @@ func (s *TokenVaultService) ListTokenRecords(ctx context.Context, query facade.T
 		return nil, fmt.Errorf("external oauth token vault repository is not configured")
 	}
 	domainQuery := domain.TokenQuery{
+		AsOf:         s.now(),
 		ProviderCode: strings.TrimSpace(query.ProviderCode),
 		IdentityID:   query.IdentityID,
 		UserID:       query.UserID,
@@ -170,6 +188,9 @@ func (s *TokenVaultService) ListTokenRecords(ctx context.Context, query facade.T
 	current, pageSize := normalizePage(query.Current, query.PageSize)
 	records := make([]facade.OAuthTokenRecord, 0, len(items))
 	for _, item := range items {
+		if item.Status == domain.TokenStatusActive && item.AccessExpiresAt != nil && !domainQuery.AsOf.Before(*item.AccessExpiresAt) {
+			item.Status = domain.TokenStatusExpired
+		}
 		records = append(records, mapTokenRecord(item))
 	}
 	return &facade.TokenPage{

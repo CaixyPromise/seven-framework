@@ -112,6 +112,7 @@ func (h *Handler) CompleteExternalCallback(ctx context.Context, reqCtx *app.Requ
 		return
 	}
 	result, err := h.service.CompleteExternalCallback(ctx, facade.CompleteExternalCallbackRequest{
+		ProviderError:  strings.TrimSpace(string(reqCtx.Query("error"))),
 		ProviderCode:   providerCode,
 		Code:           strings.TrimSpace(string(reqCtx.Query("code"))),
 		State:          strings.TrimSpace(string(reqCtx.Query("state"))),
@@ -521,4 +522,44 @@ func firstNonBlank(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func (h *Handler) UnlinkCurrentIdentity(ctx context.Context, r *app.RequestContext) {
+	if !securitycontext.IsLogin(r) {
+		response.Error(r, apperrors.Unauthorized("请先登录"))
+		return
+	}
+	user := currentUserID(r)
+	id, err := int64Path(r, "identityId")
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	proof, err := h.ensureProtectedMutation(ctx, r, challengedomain.BusinessActionExternalLoginIdentityStatusChange, externalapp.UnlinkBinding(user, id))
+	if err == nil {
+		err = h.service.UnlinkCurrentIdentity(ctx, user, id, trustedSource(r), proof)
+	}
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, map[string]bool{"unlinked": true})
+}
+
+func (h *Handler) CheckCurrentGrant(ctx context.Context, r *app.RequestContext) {
+	if !securitycontext.IsLogin(r) {
+		response.Error(r, apperrors.Unauthorized("请先登录"))
+		return
+	}
+	id, err := int64Path(r, "identityId")
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	valid, err := h.service.CheckCurrentGrant(ctx, currentUserID(r), id)
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, map[string]bool{"valid": valid})
 }
