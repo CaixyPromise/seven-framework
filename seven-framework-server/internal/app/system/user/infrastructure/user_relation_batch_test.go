@@ -26,7 +26,7 @@ func TestReplaceUserRelationsRequireTransactionAndUseMultiValueInsert(t *testing
 	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM sys_user_org WHERE userId = ?`)).
 		WithArgs(int64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 2))
-	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO sys_user_org (userId, orgId, isPrimary, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, NOW(), NOW(), 0), (?, ?, ?, ?, ?, NOW(), NOW(), 0)`)).
+	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO sys_user_org (userId, orgId, isPrimary, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, NOW(), NOW(), FALSE), (?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`)).
 		WithArgs(int64(7), int64(1), 1, int64(9), int64(9), int64(7), int64(2), 0, int64(9), int64(9)).
 		WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectCommit()

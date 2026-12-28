@@ -20,6 +20,7 @@ import (
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	passwordinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/security/password"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/cachepolicy"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/federation"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/securitycontext"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/stepup"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xid"
@@ -165,7 +166,12 @@ func (s *Service) FindSubjectByEmail(ctx context.Context, email string) (*userfa
 
 func (s *Service) CreateExternalSubject(ctx context.Context, command userfacade.CreateExternalSubjectCommand) (*userfacade.SubjectRecord, error) {
 	email := strings.ToLower(strings.TrimSpace(command.UserEmail))
-	if email == "" || !s.domain.ValidateEmail(email) {
+	// A managed Hub identifies the subject by issuer and sub. Its owner
+	// may not have an email, and must never be merged into a local account.
+	owner, managed := strings.CutPrefix(command.RegisterProviderCode, "hub:")
+	_, ownerErr := federation.CanonicalManagedOwner(owner)
+	emailOptional := command.DisableEmailMerge && managed && ownerErr == nil && s.domain.ValidateAccount(command.AccountName)
+	if (email == "" && !emailOptional) || (email != "" && !s.domain.ValidateEmail(email)) {
 		return nil, apperrors.Params("外部登录邮箱无效")
 	}
 	if s.idGen == nil {
@@ -190,6 +196,9 @@ func (s *Service) CreateExternalSubject(ctx context.Context, command userfacade.
 	nickname := strings.TrimSpace(command.NickName)
 	if nickname == "" {
 		nickname = email
+		if nickname == "" {
+			nickname = account
+		}
 	}
 	userID := s.idGen.NextID()
 	roleIDs := normalizeIDs(command.DefaultRoleIDs)
@@ -694,6 +703,18 @@ func (s *Service) CreateOwnerUser(ctx context.Context, command userfacade.Create
 			Status:      0,
 			Gender:      0,
 		}); err != nil {
+			return err
+		}
+		org, err := s.buildOrgRecord(txCtx, userfacade.OrgCommand{
+			Code: "DEFAULT", Name: "默认组织", OperatorID: userID,
+		}, true)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.CreateOrg(txCtx, org, userID); err != nil {
+			return err
+		}
+		if err := s.repo.ReplaceUserOrgs(txCtx, userID, []int64{org.ID}, org.ID, userID); err != nil {
 			return err
 		}
 		return s.credentials.UpsertPasswordCredential(txCtx, credentialfacade.UpsertPasswordCredentialCommand{

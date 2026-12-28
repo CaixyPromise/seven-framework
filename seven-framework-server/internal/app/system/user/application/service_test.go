@@ -1001,6 +1001,12 @@ func TestCreateOwnerUserCreatesUserAndPasswordCredential(t *testing.T) {
 	if owner == nil || owner.UserID <= 0 || owner.AccountName != "Owner1" || owner.NickName != "Owner1" {
 		t.Fatalf("unexpected owner: %#v", owner)
 	}
+	org := repo.createdOrg
+	if org.ID <= 0 || org.Code != "DEFAULT" || org.Status != 0 || org.ParentID != 0 ||
+		repo.replaceUserOrgsUserID != owner.UserID || repo.replaceUserOrgPrimaryID != org.ID ||
+		len(repo.replaceUserOrgIDs) != 1 || repo.replaceUserOrgIDs[0] != org.ID {
+		t.Fatalf("owner primary organization mismatch: %+v", org)
+	}
 	if repo.created == nil || repo.created.UserID != owner.UserID || repo.created.Status != 0 || repo.created.Gender != 0 {
 		t.Fatalf("unexpected created record: %#v", repo.created)
 	}
@@ -1082,6 +1088,7 @@ func TestGetAdminUserRequiresSnapshotAndPropagatesRelationErrors(t *testing.T) {
 }
 
 type fakeRepository struct {
+	createdOrg                  domain.OrgRecord
 	byID                        map[int64]*domain.SubjectRecord
 	byAccount                   map[string]*domain.SubjectRecord
 	byEmail                     map[string]*domain.SubjectRecord
@@ -1314,7 +1321,10 @@ func (f *fakeRepository) ListActiveUserIDsByRoleID(context.Context, int64) ([]in
 func (f *fakeRepository) ListActiveUserIDsByRoleIDPage(context.Context, int64, int64, int) ([]int64, error) {
 	return nil, nil
 }
-func (f *fakeRepository) CreateOrg(context.Context, domain.OrgRecord, int64) error { return nil }
+func (f *fakeRepository) CreateOrg(_ context.Context, org domain.OrgRecord, _ int64) error {
+	f.createdOrg = org
+	return nil
+}
 func (f *fakeRepository) UpdateOrg(context.Context, domain.OrgRecord, int64) error { return nil }
 func (f *fakeRepository) DeleteOrg(context.Context, int64) error                   { return nil }
 func (f *fakeRepository) UpdateOrgStatus(context.Context, int64, int, int64) error { return nil }
@@ -1679,3 +1689,22 @@ func (f *fakeCredentialFacade) ConsumeRecoveryCode(context.Context, int64, strin
 }
 
 var _ ssofacade.SessionFacade = (*fakeSessionFacade)(nil)
+
+func TestExternalSubjectWithoutEmailRequiresManagedIdentity(t *testing.T) {
+	repo := &fakeRepository{}
+	service := newTestService(repo, nil)
+	gen, err := xid.New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.idGen = gen
+	cmd := userfacade.CreateExternalSubjectCommand{AccountName: "u123456789012345", RegisterProviderCode: "github", DisableEmailMerge: true}
+	if _, err := service.CreateExternalSubject(context.Background(), cmd); err == nil {
+		t.Fatal("accepted ordinary provider without email")
+	}
+	cmd.RegisterProviderCode = "hub:qa-node"
+	subject, err := service.CreateExternalSubject(context.Background(), cmd)
+	if err != nil || subject == nil || repo.createdExternal.Email != "" || repo.createdExternal.NickName != cmd.AccountName {
+		t.Fatalf("managed account without email: %v", err)
+	}
+}

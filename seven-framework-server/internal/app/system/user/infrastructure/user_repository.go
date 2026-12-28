@@ -575,8 +575,8 @@ func (r *Repository) ReplaceUserOrgs(ctx context.Context, userID int64, orgIDs [
 		clauses := make([]string, 0, end-start)
 		args := make([]any, 0, (end-start)*5)
 		for _, id := range ids[start:end] {
-			clauses = append(clauses, `(?, ?, ?, ?, ?, NOW(), NOW(), 0)`)
-			args = append(args, userID, id, relationPrimary(id, &primaryOrgID), nullableInt64(operatorID), nullableInt64(operatorID))
+			clauses = append(clauses, `(?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`)
+			args = append(args, userID, id, r.boolValue(relationPrimary(id, &primaryOrgID) == 1), nullableInt64(operatorID), nullableInt64(operatorID))
 		}
 		if err := r.exec(ctx, `INSERT INTO sys_user_org (userId, orgId, isPrimary, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES `+strings.Join(clauses, ", "), args...); err != nil {
 			return err
@@ -652,7 +652,7 @@ func (r *Repository) findOne(ctx context.Context, query string, args ...any) (*d
 }
 
 func (r *Repository) CreateOrg(ctx context.Context, record domain.OrgRecord, operatorID int64) error {
-	return r.exec(ctx, `INSERT INTO sys_org (id, code, name, parentId, status, sortOrder, leaderUserId, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
+	return r.exec(ctx, `INSERT INTO sys_org (id, code, name, parentId, status, sortOrder, leaderUserId, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.Code), strings.TrimSpace(record.Name), record.ParentID, record.Status, record.SortOrder, nullableInt64(record.LeaderUserID), nullableInt64(operatorID), nullableInt64(operatorID))
 }
 

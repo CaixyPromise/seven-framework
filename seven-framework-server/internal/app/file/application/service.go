@@ -50,7 +50,7 @@ func requireActorScope(actor Actor) (string, error) {
 	}
 	scopeID := strings.TrimSpace(actor.ScopeID)
 	if scopeID == "" {
-		return "", apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return "", apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	return scopeID, nil
 }
@@ -1423,7 +1423,7 @@ func (s *Service) BindUploadedFile(ctx context.Context, command filefacade.BindU
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return nil, apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return nil, apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	userID := currentUser.UserID
 	if command.FileID <= 0 {
@@ -1526,7 +1526,7 @@ func (s *Service) BindConfigAsset(ctx context.Context, command filefacade.BindCo
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	if command.FileID <= 0 || command.ConfigID <= 0 {
 		return apperrors.Params("配置资产文件和配置ID不能为空")
@@ -1606,7 +1606,7 @@ func (s *Service) UpdateConfigAssetPolicy(ctx context.Context, command filefacad
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	if command.ConfigID <= 0 {
 		return apperrors.Params("配置ID不能为空")
@@ -1645,7 +1645,7 @@ func (s *Service) ClearConfigAsset(ctx context.Context, configID int64) error {
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	if configID <= 0 {
 		return apperrors.Params("配置ID不能为空")
@@ -1918,7 +1918,7 @@ func authorizeConfigAssetReadScope(ctx context.Context, ref *domain.FileReferenc
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	if strings.TrimSpace(ref.ScopeID) == "" || strings.TrimSpace(ref.ScopeID) != orgScope.ScopeID {
 		return apperrors.Forbidden("配置资产不属于当前组织范围")
@@ -1933,7 +1933,7 @@ func configAssetOperatorScope(ctx context.Context) (*securitycontext.UserContext
 	}
 	orgScope, scopeErr := securitycontext.ResolveOrganizationScope(currentUser)
 	if scopeErr != nil {
-		return nil, securitycontext.OrganizationScope{}, apperrors.Forbidden("当前认证上下文缺少明确组织范围")
+		return nil, securitycontext.OrganizationScope{}, apperrors.Forbidden("请先让管理员为账号设置主组织，再重新登录")
 	}
 	return currentUser, orgScope, nil
 }

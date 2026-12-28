@@ -57,7 +57,10 @@ func verifyAccounts(t *testing.T, api, origin, identity string) {
 	if admin.identity("smokeowner") != ownerID {
 		t.Fatal("owner ID changed after login")
 	}
-	t.Log("owner signed in")
+	if admin.required(admin.call("/auth/me", nil), "primaryOrgId") == "0" {
+		t.Fatal("owner has no primary organization")
+	}
+	t.Log("owner signed in with a primary organization")
 	admin.call("/user/create", fields{
 		"username": "smokemember", "nickname": "Member", "password": memberPassword, "userGender": 2,
 	})
