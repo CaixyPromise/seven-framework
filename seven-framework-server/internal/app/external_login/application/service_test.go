@@ -1590,3 +1590,7 @@ func (f *fakeTransactor) WithinTransaction(ctx context.Context, fn func(context.
 }
 
 var _ TransactorPort = (*fakeTransactor)(nil)
+
+func (t *fakeTransactor) WithinConsistentTransaction(ctx context.Context, fn func(context.Context) error) error {
+	return t.WithinTransaction(ctx, fn)
+}

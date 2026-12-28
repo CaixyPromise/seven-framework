@@ -89,7 +89,7 @@ func TestRepositoryWritersUpdateOnlyOwnedColumns(t *testing.T) {
 		{name: "status", query: `UPDATE sys_federated_node SET status=?, updatedAt=? WHERE id=? AND isDeleted=0`, call: func() error { return repository.UpdateStatus(context.Background(), node) }},
 		{name: "target state", query: `UPDATE sys_federated_node SET targetRevision=?, connectionStatus=?, lastConnectionError=?, lastConnectionTraceId=?, updatedAt=? WHERE id=? AND isDeleted=0`, call: func() error { return repository.UpdateTargetState(context.Background(), node) }},
 		{name: "health", query: `UPDATE sys_federated_node SET lastHealthyAt=?, updatedAt=? WHERE id=? AND isDeleted=0`, call: func() error { return repository.UpdateHealth(context.Background(), node) }},
-		{name: "connection", query: `UPDATE sys_federated_node SET oidcClientId=?, oidcClientSecretCiphertext=?, oidcClientSecretEdek=?, oidcClientSecretWrapKeyRef=?, connectionStatus=?, connectionVersion=?, connectionRequestHash=?, issuerLockedAt=?, lastConnectionError=?, lastConnectionTraceId=?, updatedAt=? WHERE id=? AND isDeleted=0`, call: func() error { return repository.UpdateConnection(context.Background(), node) }},
+		{name: "connection", query: `UPDATE sys_federated_node SET targetRevision=?, oidcClientId=?, oidcClientSecretCiphertext=?, oidcClientSecretEdek=?, oidcClientSecretWrapKeyRef=?, connectionStatus=?, connectionVersion=?, connectionRequestHash=?, issuerLockedAt=?, lastConnectionError=?, lastConnectionTraceId=?, updatedAt=? WHERE id=? AND isDeleted=0`, call: func() error { return repository.UpdateConnection(context.Background(), node) }},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {

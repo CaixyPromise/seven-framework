@@ -1209,3 +1209,23 @@ func TestLoginOptionsOnlyAdvertiseMountedEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedPolicyPreservesOnlyUnchangedMissingProviders(t *testing.T) {
+	ctx := context.Background()
+	svc := &Service{repo: &fakeRepository{providers: map[string]bool{"hub:qa-node": true}}}
+	before := []domain.LoginMethod{{MethodType: domain.MethodExternalOAuth, ProviderCode: "github", DisplayName: "GitHub", MetadataJSON: "{}"}}
+	req := []facade.LoginMethodSaveRequest{{MethodType: domain.MethodExternalOAuth, ProviderCode: "github", DisplayName: "GitHub"}, {MethodType: domain.MethodExternalOAuth, ProviderCode: "hub:qa-node", DisplayName: "Hub", LoginEnabled: true}}
+	if _, err := svc.normalizeManagedLoginMethods(ctx, "admin", req, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.normalizeManagedLoginMethods(ctx, "admin", req, nil); err == nil {
+		t.Fatal("new missing provider accepted")
+	}
+	if _, err := svc.normalizeLoginMethods(ctx, "admin", req); err == nil {
+		t.Fatal("missing provider accepted outside managed snapshot")
+	}
+	req[0].LoginEnabled = true
+	if _, err := svc.normalizeManagedLoginMethods(ctx, "admin", req, before); err == nil {
+		t.Fatal("enabled a missing provider")
+	}
+}

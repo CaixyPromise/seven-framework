@@ -246,10 +246,10 @@ func TestOIDCDiscoveryRequiresExactIssuerAndRejectsRedirects(t *testing.T) {
 func TestOIDCDiscoveryBuildsWellKnownURLForPathIssuers(t *testing.T) {
 	tests := map[string]string{
 		"https://hub.example":              "https://hub.example/.well-known/openid-configuration",
-		"https://hub.example/":             "https://hub.example/.well-known/openid-configuration/",
-		"https://hub.example/tenant":       "https://hub.example/.well-known/openid-configuration/tenant",
-		"https://hub.example/a/b":          "https://hub.example/.well-known/openid-configuration/a/b",
-		"https://hub.example/a%2Fb/tenant": "https://hub.example/.well-known/openid-configuration/a%2Fb/tenant",
+		"https://hub.example/":             "https://hub.example/.well-known/openid-configuration",
+		"https://hub.example/tenant":       "https://hub.example/tenant/.well-known/openid-configuration",
+		"https://hub.example/a/b":          "https://hub.example/a/b/.well-known/openid-configuration",
+		"https://hub.example/a%2Fb/tenant": "https://hub.example/a%2Fb/tenant/.well-known/openid-configuration",
 	}
 	for issuer, want := range tests {
 		t.Run(issuer, func(t *testing.T) {

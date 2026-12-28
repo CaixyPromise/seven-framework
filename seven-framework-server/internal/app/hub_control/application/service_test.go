@@ -144,7 +144,7 @@ func TestReenabledNodeCanProvisionManagedFederationWithNewVersion(t *testing.T) 
 	if len(remote.applyCommands) != 2 || remote.applyCommands[0].Enabled || !remote.applyCommands[1].Enabled {
 		t.Fatalf("disable/re-enable projections=%+v", remote.applyCommands)
 	}
-	if remote.applyCommands[0].TargetRevision != 2 || remote.applyCommands[1].TargetRevision != 3 {
+	if remote.applyCommands[0].TargetRevision != 2 || remote.applyCommands[1].TargetRevision != 4 {
 		t.Fatalf("disable/re-enable revisions=%+v", remote.applyCommands)
 	}
 	if stored := repo.get(node.NodeCode); stored.Status != domain.NodeStatusEnabled || stored.ConnectionStatus != domain.ConnectionActive || stored.ConnectionVersion != "v3" {
@@ -178,7 +178,7 @@ func TestDelayedDisableProjectionCannotOverrideNewerReenableProvision(t *testing
 
 	remote.mu.Lock()
 	defer remote.mu.Unlock()
-	if !remote.projectedEnabled || remote.projectedRevision != 3 {
+	if !remote.projectedEnabled || remote.projectedRevision != 4 {
 		t.Fatalf("stale disable won: enabled=%v revision=%d commands=%+v", remote.projectedEnabled, remote.projectedRevision, remote.applyCommands)
 	}
 }
@@ -1034,6 +1034,7 @@ func (r *fakeRepository) UpdateConnection(_ context.Context, n *domain.Node) err
 		return errors.New("injected Hub secret handoff persistence failure")
 	}
 	current := r.nodes[n.NodeCode]
+	current.TargetRevision = n.TargetRevision
 	current.OIDCClientID = n.OIDCClientID
 	current.OIDCClientSecret = n.OIDCClientSecret
 	current.ConnectionStatus = n.ConnectionStatus

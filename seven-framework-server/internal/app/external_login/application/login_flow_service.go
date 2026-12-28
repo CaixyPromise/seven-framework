@@ -175,7 +175,19 @@ func (s *Service) CompleteExternalCallback(ctx context.Context, req facade.Compl
 		return s.completeCurrentUserBinding(ctx, state, *provider, *profile, *tokenResult)
 	}
 	var identity *domain.ExternalIdentity
-	err = s.withTransaction(ctx, func(txCtx context.Context) error {
+	// First login may provision a local account. Its default roles must be
+	// read in the same repeatable-read transaction as the identity binding.
+	transact := s.withTransaction
+	if provider.AccountAutoCreateEnabled {
+		consistent, ok := s.transactor.(interface {
+			WithinConsistentTransaction(context.Context, func(context.Context) error) error
+		})
+		if !ok || !s.transactor.Enabled() {
+			return nil, apperrors.System("外部账号注册事务未配置")
+		}
+		transact = consistent.WithinConsistentTransaction
+	}
+	err = transact(ctx, func(txCtx context.Context) error {
 		if isManagedProvider(provider) {
 			locked, lockErr := s.repo.FindProviderForUpdate(txCtx, provider.ProviderCode)
 			if lockErr != nil || locked == nil {

@@ -340,7 +340,7 @@ export default function HubNodePage() {
         onClose={() => { setFormOpen(false); setSelectedNode(null); }}
         onSubmit={submitNodeForm}
       />
-      <HubNodeDetailDrawer open={Boolean(detailNode)} node={detailNode} permissions={detailPermissions} onClose={() => setDetailNode(null)} />
+      <HubNodeDetailDrawer onConnectionChange={refreshRegistry} open={Boolean(detailNode)} node={detailNode} permissions={detailPermissions} onClose={() => setDetailNode(null)} />
     </div>
   );
 }

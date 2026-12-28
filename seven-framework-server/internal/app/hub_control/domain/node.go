@@ -182,6 +182,11 @@ func (n *Node) StartProvision(version, requestHash string, rotateRequested bool,
 		lockedAt := now
 		n.IssuerLockedAt = &lockedAt
 	}
+	// A new connection snapshot (including key rotation) must supersede
+	// earlier commands on the Node. Retries keep their original revision.
+	if newVersion && n.ConnectionVersion != "" {
+		n.TargetRevision++
+	}
 	decision := ProvisionDecision{
 		NewVersion:         newVersion,
 		NeedsManagedClient: newVersion || !n.OIDCClientSecret.Present() || n.OIDCClientID == "",

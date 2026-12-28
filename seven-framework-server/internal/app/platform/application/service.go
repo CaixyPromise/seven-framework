@@ -711,7 +711,11 @@ func (s *Service) ApplyManagedLoginPolicy(ctx context.Context, command platformf
 		for _, method := range command.LoginMethods {
 			methodRequests = append(methodRequests, platformfacade.LoginMethodSaveRequest{MethodType: method.MethodType, ProviderCode: method.ProviderCode, DisplayName: method.DisplayName, Icon: method.Icon, SortOrder: method.SortOrder, DisplayEnabled: method.DisplayEnabled, LoginEnabled: method.LoginEnabled})
 		}
-		methods, err := s.normalizeManagedLoginMethods(txCtx, code, methodRequests)
+		beforeMethods, err := s.repo.ListManagedLoginMethodsForUpdate(txCtx, code)
+		if err != nil {
+			return err
+		}
+		methods, err := s.normalizeManagedLoginMethods(txCtx, code, methodRequests, beforeMethods)
 		if err != nil {
 			return err
 		}
@@ -720,10 +724,6 @@ func (s *Service) ApplyManagedLoginPolicy(ctx context.Context, command platformf
 			ruleRequests = append(ruleRequests, platformfacade.SourceRuleSaveRequest{MatchType: rule.MatchType, MatchValue: rule.MatchValue, Priority: rule.Priority, Status: rule.Status})
 		}
 		rules, err := normalizeSourceRules(code, ruleRequests)
-		if err != nil {
-			return err
-		}
-		beforeMethods, err := s.repo.ListManagedLoginMethodsForUpdate(txCtx, code)
 		if err != nil {
 			return err
 		}
@@ -1449,14 +1449,14 @@ func (s *Service) ensureCanDisablePlatform(ctx context.Context, platformCode str
 }
 
 func (s *Service) normalizeLoginMethods(ctx context.Context, platformCode string, requests []platformfacade.LoginMethodSaveRequest) ([]domain.LoginMethod, error) {
-	return s.normalizeLoginMethodsWithProviderLookup(ctx, platformCode, requests, s.repo.ListAvailableExternalProviderCodes)
+	return s.normalizeLoginMethodsWithProviderLookup(ctx, platformCode, requests, s.repo.ListAvailableExternalProviderCodes, nil)
 }
 
-func (s *Service) normalizeManagedLoginMethods(ctx context.Context, platformCode string, requests []platformfacade.LoginMethodSaveRequest) ([]domain.LoginMethod, error) {
-	return s.normalizeLoginMethodsWithProviderLookup(ctx, platformCode, requests, s.repo.ListManagedExternalProviderCodes)
+func (s *Service) normalizeManagedLoginMethods(ctx context.Context, platformCode string, requests []platformfacade.LoginMethodSaveRequest, before []domain.LoginMethod) ([]domain.LoginMethod, error) {
+	return s.normalizeLoginMethodsWithProviderLookup(ctx, platformCode, requests, s.repo.ListManagedExternalProviderCodes, before)
 }
 
-func (s *Service) normalizeLoginMethodsWithProviderLookup(ctx context.Context, platformCode string, requests []platformfacade.LoginMethodSaveRequest, listProviders func(context.Context, []string) ([]string, error)) ([]domain.LoginMethod, error) {
+func (s *Service) normalizeLoginMethodsWithProviderLookup(ctx context.Context, platformCode string, requests []platformfacade.LoginMethodSaveRequest, listProviders func(context.Context, []string) ([]string, error), before []domain.LoginMethod) ([]domain.LoginMethod, error) {
 	if err := validateLoginMethodCount(len(requests)); err != nil {
 		return nil, err
 	}
@@ -1513,9 +1513,17 @@ func (s *Service) normalizeLoginMethodsWithProviderLookup(ctx context.Context, p
 	for _, code := range existingCodes {
 		existing[strings.ToLower(strings.TrimSpace(code))] = struct{}{}
 	}
-	for _, code := range providerCodes {
-		if _, ok := existing[code]; !ok {
-			return nil, apperrors.Params("外部登录provider不存在")
+	// A managed snapshot can contain unchanged template entries for providers
+	// that have not been configured. Never accept a new or edited missing provider.
+	for _, method := range result {
+		if method.MethodType != domain.MethodExternalOAuth {
+			continue
+		}
+		if _, ok := existing[method.ProviderCode]; ok {
+			continue
+		}
+		if !unchangedProvider(before, method) {
+			return nil, apperrors.Params("请先配置对应的第三方登录方式")
 		}
 	}
 	return result, nil
@@ -1604,6 +1612,20 @@ func preserveManagedSourceRuleMetadata(before, after []domain.SourceRule) {
 	}
 }
 
+func unchangedProvider(before []domain.LoginMethod, method domain.LoginMethod) bool {
+	for _, old := range before {
+		if loginMethodKey(old) == loginMethodKey(method) {
+			return sameLoginMethodSettings(old, method)
+		}
+	}
+	return false
+}
+
+func sameLoginMethodSettings(a, b domain.LoginMethod) bool {
+	return a.DisplayName == b.DisplayName && a.Icon == b.Icon && a.SortOrder == b.SortOrder &&
+		a.DisplayEnabled == b.DisplayEnabled && a.LoginEnabled == b.LoginEnabled
+}
+
 func managedLoginMethodsEqual(before, after []domain.LoginMethod) bool {
 	if len(before) != len(after) {
 		return false
@@ -1614,7 +1636,7 @@ func managedLoginMethodsEqual(before, after []domain.LoginMethod) bool {
 	}
 	for _, method := range after {
 		existing, ok := current[loginMethodKey(method)]
-		if !ok || existing.DisplayName != method.DisplayName || existing.Icon != method.Icon || existing.SortOrder != method.SortOrder || existing.DisplayEnabled != method.DisplayEnabled || existing.LoginEnabled != method.LoginEnabled || existing.MetadataJSON != method.MetadataJSON {
+		if !ok || !sameLoginMethodSettings(existing, method) || existing.MetadataJSON != method.MetadataJSON {
 			return false
 		}
 	}

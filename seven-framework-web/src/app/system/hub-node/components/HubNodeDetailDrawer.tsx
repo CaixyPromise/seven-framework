@@ -27,9 +27,10 @@ interface Props {
   node: HubNodeRecord | null;
   permissions: HubNodeDetailPermissions;
   onClose: () => void;
+  onConnectionChange: () => Promise<void>;
 }
 
-export default function HubNodeDetailDrawer({ open, node, permissions, onClose }: Props) {
+export default function HubNodeDetailDrawer({ open, node, permissions, onClose, onConnectionChange }: Props) {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState('overview');
   const nodeCode = node?.nodeCode || '';
@@ -98,10 +99,10 @@ export default function HubNodeDetailDrawer({ open, node, permissions, onClose }
     });
   }
   if (manageable && permissions.canQueryPolicy) {
-    items.push({ key: 'policy', label: '登录策略', children: <HubNodePolicyTab nodeCode={nodeCode} canApply={permissions.canApplyPolicy} /> });
+    items.push({ key: 'policy', label: '登录策略', children: <HubNodePolicyTab nodeCode={nodeCode} connected={detail?.connectionStatus === 'ACTIVE'} canApply={permissions.canApplyPolicy} /> });
   }
   if (manageable && permissions.canQueryFederation) {
-    items.push({ key: 'federation', label: '联邦连接', children: <HubNodeFederationTab nodeCode={nodeCode} nodeName={detail?.nodeName || node?.nodeName || nodeCode} canProvision={permissions.canApplyFederation} /> });
+    items.push({ key: 'federation', label: '联邦连接', children: <HubNodeFederationTab onConnectionChange={onConnectionChange} nodeCode={nodeCode} nodeName={detail?.nodeName || node?.nodeName || nodeCode} canProvision={permissions.canApplyFederation} /> });
   }
 
   return (

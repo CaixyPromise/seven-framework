@@ -316,7 +316,7 @@ export default function LoginPage() {
     refreshTransaction: refreshLoginTransaction,
     resolveLoginOptions: async (refreshedLoginTransactionId) => {
       const refreshedLoginOptions = await getPlatformLoginOptions({
-        redirect: loginOptionsRedirectUrl || resolveOidcCallbackRedirectUri(),
+        redirect: loginOptionsRedirectUrl || undefined,
         clientId: loginClientId || hostedClientId,
         loginTransactionId: refreshedLoginTransactionId,
       });
@@ -335,13 +335,15 @@ export default function LoginPage() {
     setBootstrapping(true);
     setBootstrapError('');
     if (hostedLoginTransactionId) {
-      setLoginClientId(hostedClientId);
-      setLoginTransactionId(hostedLoginTransactionId);
-      setLoginOptionsRedirectUrl(
-        hostedRedirectUrl.includes('/oidc/callback/')
-          ? hostedRedirectUrl
-          : resolveOidcCallbackRedirectUri(),
-      );
+      // Use the hosted transaction's client and callback, never the Hub console's.
+      try {
+        const hosted = hostedContinueUrl ? parseAuthorizeParamsFromContinueUrl(hostedContinueUrl) : null;
+        setLoginClientId(hosted?.clientId || hostedClientId);
+        setLoginTransactionId(hostedLoginTransactionId);
+        setLoginOptionsRedirectUrl(hosted?.redirectUri || hostedRedirectUrl);
+      } catch {
+        setBootstrapError('登录链接不完整，请从原页面重新登录');
+      }
       setBootstrapping(false);
       return;
     }
@@ -365,7 +367,7 @@ export default function LoginPage() {
     } finally {
       setBootstrapping(false);
     }
-  }, [followBrowserRedirect, hostedClientId, hostedLoginTransactionId, hostedRedirectUrl, navigate]);
+  }, [followBrowserRedirect, hostedClientId, hostedLoginTransactionId, hostedContinueUrl, hostedRedirectUrl, navigate]);
 
   const reloadLoginOptions = useCallback(() => {
     setLoginOptionsError('');
@@ -401,7 +403,7 @@ export default function LoginPage() {
       setLoadingLoginOptions(true);
       try {
         const options = await getPlatformLoginOptions({
-          redirect: loginOptionsRedirectUrl || resolveOidcCallbackRedirectUri(),
+          redirect: loginOptionsRedirectUrl || undefined,
           clientId: loginClientId || hostedClientId,
           loginTransactionId,
         });
@@ -505,7 +507,7 @@ export default function LoginPage() {
       throw new Error('登录已过期，请重新打开登录页');
     }
     const refreshedLoginOptions = await getPlatformLoginOptions({
-      redirect: loginOptionsRedirectUrl || resolveOidcCallbackRedirectUri(),
+      redirect: loginOptionsRedirectUrl || undefined,
       clientId: loginClientId || hostedClientId,
       loginTransactionId: refreshedLoginTransactionId,
     });

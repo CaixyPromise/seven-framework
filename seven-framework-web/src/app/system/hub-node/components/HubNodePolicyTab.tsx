@@ -18,6 +18,7 @@ import styles from '../hubNode.module.css';
 interface Props {
   nodeCode: string;
   canApply: boolean;
+  connected: boolean;
 }
 
 const METHOD_LABELS: Record<ManagedLoginMethodType, string> = {
@@ -76,7 +77,7 @@ function ProviderSelectField({
   );
 }
 
-export default function HubNodePolicyTab({ nodeCode, canApply }: Props) {
+export default function HubNodePolicyTab({ nodeCode, canApply, connected }: Props) {
   const [form] = Form.useForm<HubLoginPolicy>();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['hub-node', nodeCode, 'login-policy'], [nodeCode]);
@@ -86,8 +87,8 @@ export default function HubNodePolicyTab({ nodeCode, canApply }: Props) {
     retry: 0,
   });
   const providerOptions = useMemo(
-    () => deriveExistingProviderOptions(policyQuery.data),
-    [policyQuery.data],
+    () => deriveExistingProviderOptions(policyQuery.data, connected ? nodeCode : undefined),
+    [policyQuery.data, connected, nodeCode],
   );
   const policyManageable = canApplyHubLoginPolicy(policyQuery.data);
   const effectiveCanApply = canApply && policyManageable;
@@ -112,7 +113,7 @@ export default function HubNodePolicyTab({ nodeCode, canApply }: Props) {
   const submit = async () => {
     const policy = await form.validateFields();
     const reason = await requestActionReason('应用完整登录策略', '请输入本次策略变更的审计原因');
-    if (reason) await applyMutation.mutateAsync({ policy, reason });
+    if (reason) applyMutation.mutate({ policy, reason });
   };
 
   if (policyQuery.isLoading) return <div className={styles.centered}><Spin /></div>;

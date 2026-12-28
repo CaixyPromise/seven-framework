@@ -214,6 +214,7 @@ export default function HubNodeFormDrawer({
           name="managementBearer"
           preserve={false}
           rules={[
+            { required: mode === 'create', whitespace: true, message: '请输入节点管理凭据' },
             { validator: (_, value) => !value || utf8ByteLength(value) <= 8192 ? Promise.resolve() : Promise.reject(new Error('管理 Bearer 不能超过 8192 字节')) },
           ]}
           extra={mode === 'edit' ? '留空表示保持现有密钥。该值提交后不会回显。' : '写入后不可查看，请使用受控凭据。'}

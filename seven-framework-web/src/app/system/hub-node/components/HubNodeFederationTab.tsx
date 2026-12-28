@@ -12,6 +12,7 @@ interface Props {
   nodeCode: string;
   nodeName: string;
   canProvision: boolean;
+  onConnectionChange: () => Promise<void>;
 }
 
 interface ProvisionValues {
@@ -21,7 +22,7 @@ interface ProvisionValues {
   rotateSecret: boolean;
 }
 
-export default function HubNodeFederationTab({ nodeCode, nodeName, canProvision }: Props) {
+export default function HubNodeFederationTab({ nodeCode, nodeName, canProvision, onConnectionChange }: Props) {
   const [form] = Form.useForm<ProvisionValues>();
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ['hub-node', nodeCode, 'federation'], [nodeCode]);
@@ -50,7 +51,7 @@ export default function HubNodeFederationTab({ nodeCode, nodeName, canProvision 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey }),
         queryClient.invalidateQueries({ queryKey: ['hub-node', nodeCode, 'detail'] }),
-        queryClient.invalidateQueries({ queryKey: ['hub-nodes'] }),
+        onConnectionChange(),
       ]);
     },
     onError: (error) => message.error((error as Error)?.message || '联邦连接编排失败'),
@@ -62,7 +63,7 @@ export default function HubNodeFederationTab({ nodeCode, nodeName, canProvision 
       values.rotateSecret ? '编排连接并轮换 OIDC 密钥' : '编排 Node 联邦连接',
       '请输入本次连接变更的审计原因',
     );
-    if (reason) await provisionMutation.mutateAsync({ values, reason });
+    if (reason) provisionMutation.mutate({ values, reason });
   };
 
   if (federationQuery.isLoading) return <div className={styles.centered}><Spin /></div>;

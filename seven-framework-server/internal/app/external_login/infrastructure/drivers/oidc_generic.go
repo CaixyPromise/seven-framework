@@ -68,11 +68,12 @@ func (d *OIDCDriver) Discover(ctx context.Context, expectedIssuer string) (Disco
 	if err != nil || (parsedIssuer.Scheme != "https" && (!d.allowDevelopmentHTTP || parsedIssuer.Scheme != "http")) || parsedIssuer.Host == "" || parsedIssuer.User != nil || parsedIssuer.RawQuery != "" || parsedIssuer.Fragment != "" {
 		return DiscoveryDocument{}, fmt.Errorf("OIDC discovery issuer must use an allowed absolute URL")
 	}
+	// OIDC Discovery appends the well-known suffix to the issuer path.
+	const suffix = "/.well-known/openid-configuration"
 	discoveryURL := *parsedIssuer
-	discoveryURL.Path = "/.well-known/openid-configuration" + parsedIssuer.Path
-	discoveryURL.RawPath = ""
+	discoveryURL.Path = strings.TrimSuffix(parsedIssuer.Path, "/") + suffix
 	if parsedIssuer.RawPath != "" {
-		discoveryURL.RawPath = "/.well-known/openid-configuration" + parsedIssuer.RawPath
+		discoveryURL.RawPath = strings.TrimSuffix(parsedIssuer.RawPath, "/") + suffix
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, discoveryURL.String(), nil)
 	if err != nil {
@@ -86,6 +87,19 @@ func (d *OIDCDriver) Discover(ctx context.Context, expectedIssuer string) (Disco
 	response, err := client.Do(request)
 	if err != nil {
 		return DiscoveryDocument{}, fmt.Errorf("fetch OIDC discovery document: %w", err)
+	}
+	// Older deployments used the prefix form. Only try it for a missing document.
+	if response.StatusCode == http.StatusNotFound && parsedIssuer.Path != "" && parsedIssuer.Path != "/" {
+		response.Body.Close()
+		request = request.Clone(ctx)
+		request.URL.Path = suffix + parsedIssuer.Path
+		if parsedIssuer.RawPath != "" {
+			request.URL.RawPath = suffix + parsedIssuer.RawPath
+		}
+		response, err = client.Do(request)
+		if err != nil {
+			return DiscoveryDocument{}, fmt.Errorf("fetch legacy OIDC discovery document: %w", err)
+		}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {

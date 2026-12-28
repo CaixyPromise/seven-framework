@@ -238,7 +238,7 @@ func (r *Repository) UpdateConnection(ctx context.Context, node *NodeRecord) err
 	if err != nil {
 		return err
 	}
-	result, err := exec.ExecContext(ctx, r.rebind(exec, `UPDATE sys_federated_node SET oidcClientId=?, oidcClientSecretCiphertext=?, oidcClientSecretEdek=?, oidcClientSecretWrapKeyRef=?, connectionStatus=?, connectionVersion=?, connectionRequestHash=?, issuerLockedAt=?, lastConnectionError=?, lastConnectionTraceId=?, updatedAt=? WHERE id=? AND isDeleted=0`), nullString(node.OIDCClientID), nullString(node.OIDCClientSecret.Ciphertext), nullString(node.OIDCClientSecret.EDEK), nullString(node.OIDCClientSecret.WrapKeyRef), node.ConnectionStatus, nullString(node.ConnectionVersion), nullString(node.ConnectionRequestHash), nullTime(node.IssuerLockedAt), nullString(node.LastConnectionError), nullString(node.LastConnectionTraceID), node.UpdatedAt, node.ID)
+	result, err := exec.ExecContext(ctx, r.rebind(exec, `UPDATE sys_federated_node SET targetRevision=?, oidcClientId=?, oidcClientSecretCiphertext=?, oidcClientSecretEdek=?, oidcClientSecretWrapKeyRef=?, connectionStatus=?, connectionVersion=?, connectionRequestHash=?, issuerLockedAt=?, lastConnectionError=?, lastConnectionTraceId=?, updatedAt=? WHERE id=? AND isDeleted=0`), node.TargetRevision, nullString(node.OIDCClientID), nullString(node.OIDCClientSecret.Ciphertext), nullString(node.OIDCClientSecret.EDEK), nullString(node.OIDCClientSecret.WrapKeyRef), node.ConnectionStatus, nullString(node.ConnectionVersion), nullString(node.ConnectionRequestHash), nullTime(node.IssuerLockedAt), nullString(node.LastConnectionError), nullString(node.LastConnectionTraceID), node.UpdatedAt, node.ID)
 	return ownedUpdateResult(result, err, "update federated node connection")
 }
 

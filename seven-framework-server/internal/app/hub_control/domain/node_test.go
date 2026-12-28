@@ -62,3 +62,13 @@ func TestNodeOwnsStatusHealthAndBearerMutations(t *testing.T) {
 		t.Fatalf("domain mutations were not applied: %+v", node)
 	}
 }
+
+func TestConnectionVersionAdvancesRevisionOnce(t *testing.T) {
+	n := Node{ConnectionVersion: "v1", TargetRevision: 7, ConnectionStatus: ConnectionActive}
+	for i := 0; i < 2; i++ {
+		decision, err := n.StartProvision("v2", "new", true, time.Now())
+		if err != nil || decision.TargetRevision != 8 || n.TargetRevision != 8 || decision.RotateSecret != (i == 0) {
+			t.Fatalf("attempt %d: %+v %v", i, decision, err)
+		}
+	}
+}

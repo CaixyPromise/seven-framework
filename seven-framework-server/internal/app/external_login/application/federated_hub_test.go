@@ -367,3 +367,7 @@ func (f fakeOIDCDiscovery) DiscoverOIDC(_ context.Context, issuer string) (OIDCD
 	}
 	return f.result, f.err
 }
+
+func (t *serialTransactor) WithinConsistentTransaction(ctx context.Context, fn func(context.Context) error) error {
+	return t.WithinTransaction(ctx, fn)
+}
