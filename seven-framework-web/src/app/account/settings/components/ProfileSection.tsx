@@ -1,5 +1,6 @@
 'use client';
 
+import { useRuntimeFeature } from '@/hooks/useRuntimeFeatures';
 import React, { useEffect, useRef } from 'react';
 import {
     Button,
@@ -107,6 +108,7 @@ function EmailChangeModal({
 }
 
 export default function ProfileSection() {
+    const fileEnabled = useRuntimeFeature('FILE');
     const queryClient = useQueryClient();
     const [form] = Form.useForm<UserSelfProfileUpdateRequest>();
     const authUser = useAuthStore((state) => state.user);
@@ -261,9 +263,11 @@ export default function ProfileSection() {
                         <Badge status={enabled ? 'success' : 'error'} text={enabled ? '账号正常' : '账号已停用'} />
                     )}
                 </div>
-                <Button icon={<CameraOutlined />} loading={avatarUploading} disabled={busy}
+                {fileEnabled && <>
+                    <Button icon={<CameraOutlined />} loading={avatarUploading} disabled={busy}
                     onClick={() => avatarInputRef.current?.click()}>更换头像</Button>
-                <input type="file" hidden accept="image/*" ref={avatarInputRef} onChange={handleAvatarFileChange} />
+                    <input type="file" hidden accept="image/*" ref={avatarInputRef} onChange={handleAvatarFileChange} />
+                </>}
             </div>
             <Form<UserSelfProfileUpdateRequest>
                 form={form}

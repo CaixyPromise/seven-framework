@@ -89,11 +89,11 @@ test('rejects malformed features.enabled instead of trusting legacy fields', () 
   }), /运行特性接口返回异常/);
 });
 
-test('declares optional route capabilities and keeps external login core', () => {
+test('declares optional route capabilities independently of platform mode', () => {
   assert.equal(findRuntimeRouteFeature('/system/platform')?.featureCode, 'platform.control');
   assert.equal(findRuntimeRouteFeature('/system/hub-node/abc')?.featureCode, 'federation.hub');
   assert.equal(findRuntimeRouteFeature('/system/docker/images')?.featureCode, 'docker.admin');
-  assert.equal(findRuntimeRouteFeature('/system/external-login-provider')?.featureCode, null);
+  assert.equal(findRuntimeRouteFeature('/system/external-login-provider')?.featureCode, 'external.login');
 });
 
 test('filters disabled auto routes before router creation and preserves core routes', () => {
@@ -117,7 +117,6 @@ test('filters disabled auto routes before router creation and preserves core rou
   const systemChildren = filtered[0].children[0].children;
   assert.deepEqual(systemChildren.map((route) => route.path), [
     'hub-node',
-    'external-login-provider',
     'user',
   ]);
 });
@@ -136,7 +135,7 @@ test('fails closed for feature-coded menu routes while leaving core routes avail
 
   assert.deepEqual(
     filterRoutesByRuntimeFeatures(routes, SAFE_RUNTIME_FEATURES).map((route) => route.path),
-    ['/system/external-login-provider', '/system/user'],
+    ['/system/user'],
   );
 });
 
@@ -156,4 +155,28 @@ test('account bindings require an explicitly enabled external login module', asy
   assert.match(card, /isRuntimeFeatureEnabled\(features.data, RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN\)/);
   assert.match(card, /queryFn: listCurrentExternalBindings,\s+enabled,/);
   assert.doesNotMatch(card, /40400/);
+});
+
+test('menus, direct URLs and shortcuts respect independent module switches', () => {
+  const entries = [
+    ['/system/files', 'file'],
+    ['/system/file-tasks', 'file'],
+    ['/system/storage', 'file'],
+    ['/system/observability', 'observability'],
+    ['/system/external-login-provider', 'external.login'],
+    ['/oauth/landing/github', 'external.login'],
+  ];
+  for (const [path, code] of entries) {
+    const routes = [{ path, element: 'optional' }];
+    for (const enabled of [[], ['platform.control'], [code]]) {
+      const features = normalizeRuntimeFeatures({ features: { enabled } });
+      const allowed = enabled.includes(code);
+      assert.equal(policy.isPathAllowedByRuntimeFeatures(path + '?tab=1', features), allowed);
+      assert.equal(buildRuntimeRouteManifest(features, routes).length, Number(allowed));
+      assert.equal(filterRoutesByRuntimeFeatures(routes, features).length, Number(allowed));
+    }
+  }
+  for (const path of ['/system/runtime-log', '/system/operation-log', '/system/config', '/login']) {
+    assert.equal(policy.isPathAllowedByRuntimeFeatures(path, SAFE_RUNTIME_FEATURES), true);
+  }
 });

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRuntimeFeature } from '@/hooks/useRuntimeFeatures';
 import React, { useState } from 'react';
 import { Button, Modal, Tabs, message } from 'antd';
 import {SettingOutlined, ThunderboltOutlined, BranchesOutlined} from '@ant-design/icons';
@@ -22,7 +23,8 @@ const ConfigManagePage: React.FC = () => {
   const [selectedConfigId, setSelectedConfigId] = useState<API.Int64 | null>(null);
   const [selectedConfigKey, setSelectedConfigKey] = useState<string>('');
   const [refreshing, setRefreshing] = useState(false);
-  const canRefreshCache = usePermissionAccess(CONFIG_PERMISSIONS.CACHE_REFRESH);
+  const cacheEnabled = useRuntimeFeature('CACHE_GOVERNANCE');
+  const canRefreshCache = usePermissionAccess(CONFIG_PERMISSIONS.CACHE_REFRESH) && cacheEnabled;
 
   const handleRefreshCache = () => {
     Modal.confirm({

@@ -8,10 +8,20 @@ import (
 	"strings"
 )
 
-func VisibleLoginMethods(methods []LoginMethod) []LoginMethod {
+// LoginModules describes which login endpoints are mounted in this deployment.
+type LoginModules struct {
+	Local    bool
+	External bool
+}
+
+func (m LoginModules) VisibleLoginMethods(methods []LoginMethod) []LoginMethod {
 	out := make([]LoginMethod, 0, len(methods))
 	for _, method := range methods {
-		if method.DisplayEnabled && method.LoginEnabled {
+		available := m.Local
+		if method.MethodType == MethodExternalOAuth {
+			available = m.External
+		}
+		if available && method.DisplayEnabled && method.LoginEnabled {
 			out = append(out, method)
 		}
 	}

@@ -11,6 +11,9 @@ export const RUNTIME_FEATURE_CODES = {
   FEDERATION_HUB: 'federation.hub',
   FEDERATION_NODE: 'federation.node',
   DOCKER_ADMIN: 'docker.admin',
+  FILE: 'file',
+  OBSERVABILITY: 'observability',
+  CACHE_GOVERNANCE: 'cache.governance',
   EXTERNAL_LOGIN: 'external.login',
 } as const satisfies Record<string, RuntimeFeatureCode>;
 
@@ -46,7 +49,12 @@ export const RUNTIME_ROUTE_FEATURE_MANIFEST: readonly RuntimeRouteFeatureManifes
   { path: '/system/platform', featureCode: RUNTIME_FEATURE_CODES.PLATFORM_CONTROL },
   { path: '/system/hub-node', featureCode: RUNTIME_FEATURE_CODES.FEDERATION_HUB },
   { path: '/system/docker', featureCode: RUNTIME_FEATURE_CODES.DOCKER_ADMIN },
-  { path: '/system/external-login-provider', featureCode: null },
+  { path: '/system/external-login-provider', featureCode: RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN },
+  { path: '/oauth/landing', featureCode: RUNTIME_FEATURE_CODES.EXTERNAL_LOGIN },
+  { path: '/system/files', featureCode: RUNTIME_FEATURE_CODES.FILE },
+  { path: '/system/file-tasks', featureCode: RUNTIME_FEATURE_CODES.FILE },
+  { path: '/system/storage', featureCode: RUNTIME_FEATURE_CODES.FILE },
+  { path: '/system/observability', featureCode: RUNTIME_FEATURE_CODES.OBSERVABILITY },
 ];
 
 export const PUBLIC_RUNTIME_ROUTE_PATHS = [

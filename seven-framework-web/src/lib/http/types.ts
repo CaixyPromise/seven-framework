@@ -112,6 +112,9 @@ export type RuntimeFeatureCode =
   | 'platform.control'
   | 'federation.hub'
   | 'federation.node'
+  | 'file'
+  | 'observability'
+  | 'cache.governance'
   | 'external.login'
   | 'docker.admin';
 

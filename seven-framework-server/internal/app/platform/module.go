@@ -49,6 +49,7 @@ func InstallPolicyCore(deps bootstrapruntime.ModuleDeps, moduleDeps ...Dependenc
 		dependencies = moduleDeps[0]
 	}
 	service := platformapp.NewService(repository, deps.Infra.CacheMgr, deps.IDGen, deps.Infra.Transactor)
+	service.BindLoginModules(deps.Config.Login.Enabled, deps.Config.ExternalLogin.Enabled)
 	service.BindAuthorizationSessions(dependencies.AuthorizationSessions)
 	service.BindSessions(dependencies.Sessions)
 	module := &Module{

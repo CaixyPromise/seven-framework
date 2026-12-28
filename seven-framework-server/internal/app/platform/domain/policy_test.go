@@ -10,7 +10,7 @@ func TestVisibleLoginMethodsFiltersDisabledAndSorts(t *testing.T) {
 		{MethodType: MethodPasskey, ProviderCode: "", DisplayName: "Passkey", SortOrder: 40, DisplayEnabled: true, LoginEnabled: false},
 	}
 
-	got := VisibleLoginMethods(methods)
+	got := (LoginModules{Local: true, External: true}).VisibleLoginMethods(methods)
 	if len(got) != 2 {
 		t.Fatalf("len=%d want 2", len(got))
 	}

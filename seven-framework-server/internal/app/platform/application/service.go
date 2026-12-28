@@ -71,13 +71,14 @@ type platformDetailBatchRepository interface {
 
 // Service orchestrates platform policy lookup and exposes facade contracts.
 type Service struct {
-	repo       domain.Repository
-	cache      cachePort
-	idGen      *xid.Generator
-	transactor store.Transactor
-	authz      ssofacade.AuthorizationSessionFacade
-	sessions   ssofacade.SessionFacade
-	now        func() time.Time
+	loginModules domain.LoginModules
+	repo         domain.Repository
+	cache        cachePort
+	idGen        *xid.Generator
+	transactor   store.Transactor
+	authz        ssofacade.AuthorizationSessionFacade
+	sessions     ssofacade.SessionFacade
+	now          func() time.Time
 }
 
 func NewService(repo domain.Repository, cache cachePort, idGen *xid.Generator, transactors ...store.Transactor) *Service {
@@ -86,6 +87,11 @@ func NewService(repo domain.Repository, cache cachePort, idGen *xid.Generator, t
 		transactor = transactors[0]
 	}
 	return &Service{repo: repo, cache: cache, idGen: idGen, transactor: transactor, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// BindLoginModules limits the public options to installed login modules.
+func (s *Service) BindLoginModules(local, external bool) {
+	s.loginModules = domain.LoginModules{Local: local, External: external}
 }
 
 func (s *Service) BindAuthorizationSessions(authz ssofacade.AuthorizationSessionFacade) {
@@ -151,7 +157,7 @@ func (s *Service) ResolveLoginOptions(ctx context.Context, request platformfacad
 	if err != nil {
 		return nil, err
 	}
-	visible := domain.VisibleLoginMethods(methods)
+	visible := s.loginModules.VisibleLoginMethods(methods)
 	records := make([]platformfacade.LoginMethodRecord, 0, len(visible))
 	for _, method := range visible {
 		records = append(records, mapLoginMethod(method, loginContext.ID, trustedSource.ClientID, request.LoginTransactionID, trustedSource.RedirectURL))
@@ -161,7 +167,7 @@ func (s *Service) ResolveLoginOptions(ctx context.Context, request platformfacad
 		PlatformCode:   platform.PlatformCode,
 		PlatformName:   platform.PlatformName,
 		Brand:          mapBrand(*platform),
-		Registration:   mapRegistrationOptions(*platform),
+		Registration:   mapRegistrationOptions(*platform, s.loginModules.Local),
 		Methods:        records,
 	}, nil
 }
@@ -1191,8 +1197,8 @@ func mapBrand(platform domain.Platform) platformfacade.PlatformBrand {
 	}
 }
 
-func mapRegistrationOptions(platform domain.Platform) platformfacade.RegistrationOptions {
-	if !platform.AllowFormRegister {
+func mapRegistrationOptions(platform domain.Platform, localLogin bool) platformfacade.RegistrationOptions {
+	if !localLogin || !platform.AllowFormRegister {
 		return platformfacade.RegistrationOptions{
 			FormRegisterEnabled: false,
 			RequireCaptcha:      true,

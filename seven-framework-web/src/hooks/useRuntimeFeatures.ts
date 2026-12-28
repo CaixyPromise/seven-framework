@@ -1,3 +1,4 @@
+import { isRuntimeFeatureEnabled, RUNTIME_FEATURE_CODES } from '@/lib/navigation/runtimeFeaturePolicy';
 import { useQuery } from '@tanstack/react-query';
 
 import {
@@ -15,6 +16,11 @@ export function useRuntimeFeatures(options?: { enabled?: boolean }) {
     staleTime: 60 * 1000,
     retry: 0,
   });
+}
+
+export function useRuntimeFeature(key: keyof typeof RUNTIME_FEATURE_CODES) {
+  const { data } = useRuntimeFeatures();
+  return isRuntimeFeatureEnabled(data, RUNTIME_FEATURE_CODES[key]);
 }
 
 export function useSafeRuntimeFeatures(options?: { enabled?: boolean }) {

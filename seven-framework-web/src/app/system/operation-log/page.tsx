@@ -1,5 +1,6 @@
 'use client';
 
+import { useRuntimeFeature } from '@/hooks/useRuntimeFeatures';
 import React, { useMemo, useRef, useState } from 'react';
 import { ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
@@ -79,7 +80,7 @@ export default function OperationLogPage() {
     canExportLogs,
     canCleanLogs,
     canViewConfigAudit,
-    canViewSecurityAudit,
+    canViewSecurityAudit: hasAuditPermission,
   } =
     usePermissionFlags({
     canViewLogDetail: ADMIN_PERMISSIONS.LOG_VIEW,
@@ -88,6 +89,8 @@ export default function OperationLogPage() {
     canViewConfigAudit: 'system:config:query',
     canViewSecurityAudit: ADMIN_PERMISSIONS.OBSERVABILITY_VIEW,
   });
+
+  const canViewSecurityAudit = useRuntimeFeature('OBSERVABILITY') && hasAuditPermission;
 
   // 详情模态框状态
   const [detailVisible, setDetailVisible] = useState(false);
@@ -628,7 +631,7 @@ export default function OperationLogPage() {
         />
       )}
 
-      {activeCenterTab === 'securityAudit' && (
+      {canViewSecurityAudit && activeCenterTab === 'securityAudit' && (
         <Space direction="vertical" size={16} style={{ width: '100%' }}>
           <Alert
             type="info"

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRuntimeFeature } from '@/hooks/useRuntimeFeatures';
 import React, { useMemo, useState } from 'react';
 import { Alert, Button, Image, Space, Typography, Upload, message } from 'antd';
 import { DeleteOutlined, EyeOutlined, FileTextOutlined, UploadOutlined } from '@ant-design/icons';
@@ -59,12 +60,13 @@ export const ConfigAssetEditor: React.FC<ConfigAssetEditorProps> = ({
   onUploaded,
   onClear,
 }) => {
+  const fileEnabled = useRuntimeFeature('FILE');
   const [uploading, setUploading] = useState(false);
   const safeStablePath = useMemo(() => configAssetStablePathOrEmpty(stablePath), [stablePath]);
   const accept = assetType === 'IMAGE' ? '.png,.jpg,.jpeg,.webp' : '.pdf,.txt';
 
   const beforeUpload: UploadProps['beforeUpload'] = async file => {
-    if (disabled || uploading) {
+    if (!fileEnabled || disabled || uploading) {
       return Upload.LIST_IGNORE;
     }
     const validationError = validateSelectedFile(file, assetType);
@@ -110,7 +112,7 @@ export const ConfigAssetEditor: React.FC<ConfigAssetEditorProps> = ({
               height={96}
               style={{ objectFit: 'contain', background: '#fff', borderRadius: 6 }}
             />
-            <Text type="secondary">当前图片已保存。上传新文件后，点击保存才会替换。</Text>
+            <Text type="secondary">当前图片已保存。</Text>
           </Space>
         ) : (
           <Space wrap>
@@ -132,20 +134,20 @@ export const ConfigAssetEditor: React.FC<ConfigAssetEditorProps> = ({
       ) : null}
 
       <Space wrap>
-        <Upload accept={accept} showUploadList={false} beforeUpload={beforeUpload} disabled={disabled || uploading}>
+        {fileEnabled && <Upload accept={accept} showUploadList={false} beforeUpload={beforeUpload} disabled={disabled || uploading}>
           <Button icon={<UploadOutlined />} loading={uploading} disabled={disabled}>
             {safeStablePath && !clearRequested ? `替换并${label}` : label}
           </Button>
-        </Upload>
+        </Upload>}
         {(safeStablePath || pendingFileName || clearRequested) ? (
           <Button danger icon={<DeleteOutlined />} disabled={disabled} onClick={onClear}>
             清除
           </Button>
         ) : null}
       </Space>
-      <Text type="secondary" className="text-xs">
+      {fileEnabled && <Text type="secondary" className="text-xs">
         {assetType === 'IMAGE' ? '仅 PNG、JPEG、WebP，最大 2MB。' : '仅 PDF、TXT，最大 10MB。'}
-      </Text>
+      </Text>}
     </Space>
   );
 };

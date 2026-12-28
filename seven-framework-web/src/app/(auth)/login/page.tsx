@@ -473,10 +473,14 @@ export default function LoginPage() {
     [loginOptions.methods],
   );
   const formRegisterEnabled = loginOptions.registration?.formRegisterEnabled === true;
-  const loginOptionsUnavailable = Boolean(loginOptionsError);
+  const noLoginMethod = loginOptions !== EMPTY_LOGIN_OPTIONS && !loadingLoginOptions
+    && !passwordLoginEnabled && !passkeyLoginEnabled && !externalLoginMethods.length
+    && !formRegisterEnabled;
+  const loginOptionsUnavailable = Boolean(loginOptionsError) || noLoginMethod;
   const loginAlertMessage = (authPanel === 'register' ? registerError : '')
     || loginState.errorMessage
-    || (loginOptionsError && '暂时无法加载登录方式，请重试');
+    || (loginOptionsError && '暂时无法加载登录方式，请重试')
+    || (noLoginMethod && '当前没有可用的登录方式，请联系管理员。');
   const registerInfoMessage = authPanel === 'register' && !loginAlertMessage ? registerInfo : '';
   const brandTitle = loginOptions === EMPTY_LOGIN_OPTIONS ? undefined : loginOptions.brand.title || loginOptions.platformName;
   const brandSubtitle = loginOptions.brand.subtitle?.trim();

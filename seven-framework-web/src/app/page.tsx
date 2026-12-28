@@ -26,6 +26,8 @@ import { getOnlineUserStats } from '@/api/adminController';
 import { getOperationLogs } from '@/api/operationLogController';
 import { getCurrentUserSsoDevices, getCurrentUserSsoSessions } from '@/api/ssoController';
 import { listUsers } from '@/api/userController';
+import { useSafeRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
+import { isPathAllowedByRuntimeFeatures } from '@/lib/navigation/runtimeFeaturePolicy';
 import { useAuth } from '@/hooks/auth';
 import './workspace.css';
 
@@ -122,6 +124,7 @@ export default function HomePage() {
   const usersPage = usersQuery.data?.data;
   const operationLogs = operationLogsQuery.data?.data?.records ?? [];
 
+  const { safeData } = useSafeRuntimeFeatures();
   const quickLinks = canViewAdminWorkspace
     ? [
         { title: '用户管理', path: '/system/user', icon: <TeamOutlined /> },
@@ -130,7 +133,7 @@ export default function HomePage() {
         { title: '文件列表', path: '/system/files', icon: <FolderOpenOutlined /> },
         { title: '可观测中心', path: '/system/observability', icon: <BarChartOutlined /> },
         inbox,
-      ]
+      ].filter(({ path }) => isPathAllowedByRuntimeFeatures(path, safeData))
     : personal;
   const queries = [
     sessionsQuery,

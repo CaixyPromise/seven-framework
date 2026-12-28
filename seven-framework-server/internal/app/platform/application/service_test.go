@@ -1014,6 +1014,7 @@ func newTestService(t *testing.T, repo *fakeRepository) *Service {
 		t.Fatalf("create xid generator: %v", err)
 	}
 	service := NewService(repo, newFakeCache(), generator)
+	service.BindLoginModules(true, true)
 	service.BindAuthorizationSessions(&fakeAuthorizationSessions{sessions: repo.authzSessions})
 	if repo.sessions == nil {
 		repo.sessions = &fakePlatformSessions{}
@@ -1175,5 +1176,36 @@ func validPlatformProof(action, binding string) stepup.ProofMetadata {
 		ChallengeIdentifier:   "challenge-1",
 		AssuranceLevel:        "AAL2",
 		AuthenticationMethods: []string{"TOTP"},
+	}
+}
+
+func TestLoginOptionsOnlyAdvertiseMountedEndpoints(t *testing.T) {
+	for _, tc := range []struct {
+		local, external bool
+		want            int
+	}{
+		{false, false, 0}, {false, true, 1}, {true, false, 2}, {true, true, 3},
+	} {
+		s := newTestService(t, &fakeRepository{
+			platforms: []domain.Platform{{PlatformCode: "default", IsDefault: true, Status: domain.StatusActive, AllowFormRegister: true}},
+			methods: map[string][]domain.LoginMethod{"default": {
+				{MethodType: domain.MethodPassword, DisplayEnabled: true, LoginEnabled: true},
+				{MethodType: domain.MethodPasskey, DisplayEnabled: true, LoginEnabled: true},
+				{MethodType: domain.MethodExternalOAuth, ProviderCode: "github", DisplayEnabled: true, LoginEnabled: true},
+			}},
+		})
+		s.BindLoginModules(tc.local, tc.external)
+		got, err := s.ResolveLoginOptions(context.Background(), facade.ResolvePlatformRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Methods) != tc.want || got.Registration.FormRegisterEnabled != tc.local {
+			t.Fatalf("modules=%+v options=%+v", tc, got)
+		}
+		for _, method := range got.Methods {
+			if method.MethodType == domain.MethodExternalOAuth && !tc.external || method.MethodType != domain.MethodExternalOAuth && !tc.local {
+				t.Fatalf("unavailable method %+v", method)
+			}
+		}
 	}
 }
