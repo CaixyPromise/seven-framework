@@ -1938,7 +1938,7 @@ declare namespace API {
   type ResultIPageSysPost = Result<IPage<SysPost>>;
   type ResultIPageRoleVO = Result<IPage<RoleVO>>;
   type ResultPermissionVO = Result<PermissionVO>;
-  type ResultListPermissionVO = Result<PermissionVO[]>;
+  type ResultListPermissionVO = Result<PermissionVO[] | PageResult<PermissionVO>>;
   type ResultListLong = Result<Int64[]>;
   type ResultSysOperationLog = Result<SysOperationLog>;
   type ResultPageOnlineUserVO = Result<IPage<OnlineUserVO>>;

@@ -265,11 +265,12 @@ export default function PermissionManagementPage() {
             });
 
             if (result.data) {
-              const data = result.data;
+              const page = result.data;
+              const data = Array.isArray(page) ? page : page.records ?? page.list ?? [];
               return {
                 data,
                 success: result.code === 0 || result.code === 200,
-                total: data.length,
+                total: Array.isArray(page) ? data.length : Number(page.total ?? data.length),
               };
             }
 
