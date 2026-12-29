@@ -150,6 +150,7 @@ func (m *Module) Mount(engine route.IRouter) {
 		Operation: adminfacade.OperationTypeOther, Description: "查询角色授权快照",
 	}, m.roleCtrl.GetRoleGrantSnapshot)))
 	engine.POST("/system/role/:roleId/grant-preview", m.wrapPermission("system:role:grant", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly: true,
 		Operation: adminfacade.OperationTypeOther, Description: "预览角色授权变更", IncludeParams: true,
 	}, m.roleCtrl.PreviewRoleGrantBundle)))
 	engine.PUT("/system/role/:roleId/grants", m.wrapPermission("system:role:grant", m.wrapOperation(adminfacade.OperationLogSpec{

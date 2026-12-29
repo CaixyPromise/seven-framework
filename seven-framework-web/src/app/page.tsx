@@ -1,6 +1,6 @@
 'use client';
 
-import { Alert, Button, Empty, Skeleton, Tooltip } from 'antd';
+import { Alert, Badge, Button, Empty, Skeleton, Tooltip } from 'antd';
 import {
   ArrowRightOutlined,
   BarChartOutlined,
@@ -24,6 +24,7 @@ import { useBrandColor } from '@/hooks/useBrandColor';
 import { getMfaStatus } from '@/api/mfaController';
 import { getOnlineUserStats } from '@/api/adminController';
 import { getOperationLogs } from '@/api/operationLogController';
+import { getOperationLogStatus } from '@/lib/operationLogStatus';
 import { getCurrentUserSsoDevices, getCurrentUserSsoSessions } from '@/api/ssoController';
 import { listUsers } from '@/api/userController';
 import { useSafeRuntimeFeatures } from '@/hooks/useRuntimeFeatures';
@@ -304,9 +305,7 @@ export default function HomePage() {
                       {formatDate(log.operationTime || log.createTime)}
                     </small>
                   </div>
-                  <span className={log.status === 1 ? 'work-ok' : 'work-bad'}>
-                    {log.status === 1 ? '成功' : '失败'}
-                  </span>
+                  <Badge {...getOperationLogStatus(log.status)} />
                 </div>
               ))
             )}

@@ -4,25 +4,35 @@ import (
 	"context"
 	stdjson "encoding/json"
 	"fmt"
+	"log"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/domain"
 	adminfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	jsoncompat "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/json"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/response"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/securitycontext"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
 	"github.com/cloudwego/hertz/pkg/app"
 )
 
+type operationLogSink interface {
+	SaveLogAsync(context.Context, adminfacade.OperationLogEntry)
+	BeginAudit(context.Context, adminfacade.OperationLogEntry) (int64, error)
+	FinishAudit(context.Context, int64, adminfacade.OperationLogEntry) error
+}
+
 type OperationLogger struct {
-	service adminfacade.OperationLogFacade
+	service operationLogSink
 	cfg     config.RequestLoggingConfig
 }
 
-func NewOperationLogger(service adminfacade.OperationLogFacade, cfg config.RequestLoggingConfig) *OperationLogger {
+func NewOperationLogger(service operationLogSink, cfg config.RequestLoggingConfig) *OperationLogger {
 	if service == nil {
 		return nil
 	}
@@ -40,15 +50,12 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 			OperationDesc: strings.TrimSpace(spec.Description),
 			MethodName:    strings.TrimSpace(string(reqCtx.Path())),
 			RequestMethod: strings.TrimSpace(string(reqCtx.Method())),
-			RequestURL:    buildRequestURL(reqCtx),
+			RequestURL:    strings.TrimSpace(string(reqCtx.Path())),
 			TraceID:       xcontext.TraceID(reqCtx),
 			RequestIP:     xcontext.ResolveClientIP(reqCtx),
 			UserAgent:     strings.TrimSpace(string(reqCtx.UserAgent())),
 			OperationTime: startedAt,
 			Status:        1,
-		}
-		if spec.OmitQuery {
-			entry.RequestURL = strings.TrimSpace(string(reqCtx.Path()))
 		}
 		if entry.OperationDesc == "" {
 			entry.OperationDesc = spec.Operation.Description()
@@ -60,7 +67,7 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 		}
 		entry.Browser, entry.OS = detectUserAgent(entry.UserAgent)
 		if spec.IncludeParams {
-			entry.RequestParams = l.captureRequestParams(reqCtx)
+			entry.RequestParams = l.captureRequestParams(reqCtx, spec.OmitQuery)
 			if entry.UserName == "" && spec.Operation == adminfacade.OperationTypeUserLogin {
 				entry.UserName = extractUserAccount(entry.RequestParams)
 			}
@@ -71,33 +78,37 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 			}
 		}
 
-		defer func() {
-			entry.ExecutionTime = time.Since(startedAt).Milliseconds()
-			if recovered := recover(); recovered != nil {
-				entry.Status = 0
-				entry.ErrorMsg = fmt.Sprint(recovered)
-				if spec.IncludeResult {
-					entry.ResponseResult = l.captureResponseResult(reqCtx)
-				}
-				for _, enricher := range spec.CompletionEnrichers {
-					if enricher != nil {
-						enricher.Enrich(ctx, reqCtx, &entry)
-					}
-				}
-				entry.RequestParams = appendStepUpProofAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
-				entry.RequestParams = appendLoginPunishmentAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
-				l.service.SaveLogAsync(context.Background(), entry)
-				panic(recovered)
+		var auditID int64
+		if requiresAudit(spec, entry.RequestMethod) {
+			// At this point completion enrichers have not removed sensitive path
+			// parameters yet. Only persist the route template and actor.
+			pending := entry
+			pending.MethodName, pending.RequestURL = reqCtx.FullPath(), reqCtx.FullPath()
+			pending.RequestParams, pending.ResponseResult, pending.ErrorMsg = "", "", ""
+			pending.Status = domain.OperationPending
+			auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			id, err := l.service.BeginAudit(auditCtx, pending)
+			cancel()
+			if err != nil || id <= 0 {
+				log.Printf("operation_audit_unavailable type=%s", spec.Operation)
+				response.Error(reqCtx, apperrors.ServiceUnavailable("暂时无法记录操作，请稍后重试"))
+				return
 			}
-			if code, message := xcontext.ResponseError(reqCtx); code != 0 {
-				entry.Status = 0
-				entry.ErrorMsg = message
+			auditID = id
+		}
+
+		defer func() {
+			recovered := recover()
+			entry.ExecutionTime = time.Since(startedAt).Milliseconds()
+			if recovered != nil {
+				entry.Status, entry.ErrorMsg = 0, "操作异常中断"
+			} else if code, message := xcontext.ResponseError(reqCtx); code != 0 {
+				entry.Status, entry.ErrorMsg = 0, maskInlineSecrets(message, l.cfg, "error")
 			} else if statusCode := reqCtx.Response.StatusCode(); statusCode >= 400 {
-				entry.Status = 0
-				entry.ErrorMsg = apperrors.From(apperrors.Operation(fmt.Sprintf("HTTP %d", statusCode))).Message()
+				entry.Status, entry.ErrorMsg = 0, fmt.Sprintf("HTTP %d", statusCode)
 			}
 			applyLoginPunishmentAuditStatus(reqCtx, &entry)
-			if spec.IncludeResult {
+			if spec.IncludeResult && recovered == nil {
 				entry.ResponseResult = l.captureResponseResult(reqCtx)
 			}
 			for _, enricher := range spec.CompletionEnrichers {
@@ -107,11 +118,44 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 			}
 			entry.RequestParams = appendStepUpProofAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
 			entry.RequestParams = appendLoginPunishmentAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
-			l.service.SaveLogAsync(context.Background(), entry)
+			if auditID != 0 {
+				l.finishAudit(auditID, entry)
+			} else {
+				l.service.SaveLogAsync(context.Background(), entry)
+			}
+			if recovered != nil {
+				panic(recovered)
+			}
 		}()
 
 		handler(ctx, reqCtx)
 	}
+}
+
+// Some sensitive operations (role assignments, credential rotation) use OTHER.
+// Treat logged mutations as critical by default, including those without an enum.
+func requiresAudit(spec adminfacade.OperationLogSpec, method string) bool {
+	switch spec.Operation {
+	case adminfacade.OperationTypeDataExport, adminfacade.OperationTypeUserLogin:
+		return true
+	case adminfacade.OperationTypeFileUpload:
+		return false
+	}
+	return !spec.QueryOnly && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
+}
+
+func (l *OperationLogger) finishAudit(id int64, entry adminfacade.OperationLogEntry) {
+	// Never retry the handler or report a failed write as a failed operation.
+	// The original audit remains pending if both bounded updates fail.
+	for attempt := 0; attempt < 2; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := l.service.FinishAudit(ctx, id, entry)
+		cancel()
+		if err == nil {
+			return
+		}
+	}
+	log.Printf("operation_audit_result_unconfirmed id=%d", id)
 }
 
 func applyLoginPunishmentAuditStatus(reqCtx *app.RequestContext, entry *adminfacade.OperationLogEntry) {
@@ -161,12 +205,12 @@ func appendLoginPunishmentAuditMetadata(existing string, reqCtx *app.RequestCont
 	return marshalPayload(payload)
 }
 
-func (l *OperationLogger) captureRequestParams(reqCtx *app.RequestContext) string {
+func (l *OperationLogger) captureRequestParams(reqCtx *app.RequestContext, omitQuery bool) string {
 	if reqCtx == nil {
 		return ""
 	}
 	payload := map[string]any{}
-	if reqCtx.QueryArgs().Len() > 0 {
+	if !omitQuery && reqCtx.QueryArgs().Len() > 0 {
 		payload["query"] = sanitizePayload(argsToMap(reqCtx.QueryArgs()), l.cfg)
 	}
 	contentType := strings.ToLower(strings.TrimSpace(string(reqCtx.Request.Header.ContentType())))
@@ -434,18 +478,6 @@ func shouldSkipContentType(contentType string, skipContentTypes []string) bool {
 		}
 	}
 	return false
-}
-
-func buildRequestURL(reqCtx *app.RequestContext) string {
-	if reqCtx == nil {
-		return ""
-	}
-	path := strings.TrimSpace(string(reqCtx.Path()))
-	query := strings.TrimSpace(string(reqCtx.Request.URI().QueryString()))
-	if query == "" {
-		return path
-	}
-	return path + "?" + query
 }
 
 func detectUserAgent(userAgent string) (string, string) {

@@ -7,6 +7,7 @@ import { useAuthStore } from '@/store/auth';
 import { LoadError } from './SettingsRow';
 import { useQuery } from '@tanstack/react-query';
 import { getMyOperationLogPage } from '@/api/operationLogController';
+import { getOperationLogStatus } from '@/lib/operationLogStatus';
 
 interface OperationLogRow {
     id?: string | number;
@@ -74,8 +75,7 @@ export default function LogSection() {
                         <div className="settings-origin">
                             {[record.browser, record.os, record.requestIp].filter(Boolean).join(' · ')}
                         </div>
-                        <Badge status={record.status === 1 ? 'success' : 'error'}
-                            text={record.status === 1 ? '成功' : '失败'} />
+                        <Badge {...getOperationLogStatus(record.status)} />
                     </li>
                 ))}
             </ul>

@@ -401,6 +401,15 @@ type fakeOperationLogFacade struct {
 	saved *adminfacade.OperationLogEntry
 }
 
+func (f *fakeOperationLogFacade) BeginAudit(context.Context, adminfacade.OperationLogEntry) (int64, error) {
+	return 1, nil
+}
+
+func (f *fakeOperationLogFacade) FinishAudit(ctx context.Context, _ int64, entry adminfacade.OperationLogEntry) error {
+	f.SaveLogAsync(ctx, entry)
+	return nil
+}
+
 func (f *fakeOperationLogFacade) SaveLogAsync(_ context.Context, entry adminfacade.OperationLogEntry) {
 	copy := entry
 	f.saved = &copy

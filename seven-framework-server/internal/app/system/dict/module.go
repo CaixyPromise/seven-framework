@@ -77,7 +77,7 @@ func (m *Module) Mount(engine route.IRouter) {
 	engine.POST("/dict/items/status", m.wrapPermission("system:dict:edit", m.wrapOperation(dictItemMutationSpec("修改字典项状态"), m.handler.ChangeDictItemStatus)))
 	engine.GET("/dict/:typeId/items", m.wrapPermission("system:dict:query", m.wrapOperation(adminfacade.OperationLogSpec{Operation: adminfacade.OperationTypeOther, Description: "查询字典项列表", IncludeParams: true}, m.handler.GetDictItemList)))
 	engine.POST("/dict/items/sort", m.wrapPermission("system:dict:edit", m.wrapOperation(dictItemMutationSpec("批量排序字典项"), m.handler.BatchUpdateSort)))
-	engine.POST("/dict/batch", m.wrapPermission("system:dict:query", m.wrapOperation(adminfacade.OperationLogSpec{Operation: adminfacade.OperationTypeOther, Description: "批量查询字典", IncludeParams: true}, m.handler.BatchGetDict)))
+	engine.POST("/dict/batch", m.wrapPermission("system:dict:query", m.wrapOperation(adminfacade.OperationLogSpec{QueryOnly: true, Operation: adminfacade.OperationTypeOther, Description: "批量查询字典", IncludeParams: true}, m.handler.BatchGetDict)))
 	engine.POST("/dict/:typeId/items/:itemId/move", m.wrapPermission("system:dict:edit", m.wrapOperation(dictItemMutationSpec("移动字典项"), m.handler.MoveDictItem)))
 
 	engine.GET("/dict-client/:dictCode", m.handler.GetDictByCodeForClient)

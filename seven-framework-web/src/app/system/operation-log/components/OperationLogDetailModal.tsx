@@ -4,6 +4,7 @@ import React from 'react';
 import { Modal, Descriptions, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { getOperationLogById } from '@/api/operationLogController';
+import { getOperationLogStatus, OPERATION_LOG_PENDING } from '@/lib/operationLogStatus';
 
 const { Text } = Typography;
 
@@ -52,10 +53,6 @@ export const OperationLogDetailModal: React.FC<OperationLogDetailModalProps> = (
     }
   };
 
-  const getStatusColor = (status: number) => {
-    return status === 1 ? 'green' : 'red';
-  };
-
   const getDurationColor = (ms: number) => {
     if (ms < 100) return 'green';
     if (ms < 500) return 'blue';
@@ -67,6 +64,7 @@ export const OperationLogDetailModal: React.FC<OperationLogDetailModalProps> = (
   const url = log?.requestUrl || log?.url || '';
   const ip = log?.requestIp || log?.ip || '';
   const desc = log?.operationDesc || log?.description || '';
+  const { status, text } = getOperationLogStatus(log?.status);
   const duration = Number(log?.executionTime ?? log?.duration ?? 0);
   const operationTime = log?.operationTime || log?.createTime || '';
   const requestParams =
@@ -138,15 +136,13 @@ export const OperationLogDetailModal: React.FC<OperationLogDetailModalProps> = (
           </Descriptions.Item>
 
           <Descriptions.Item label="执行时间">
-            <Tag color={getDurationColor(duration)}>
-              {duration}ms
-            </Tag>
+            {log.status === OPERATION_LOG_PENDING ? '-' : (
+              <Tag color={getDurationColor(duration)}>{duration}ms</Tag>
+            )}
           </Descriptions.Item>
 
           <Descriptions.Item label="状态">
-            <Tag color={getStatusColor(log.status || 0)}>
-              {log.status === 1 ? '成功' : '失败'}
-            </Tag>
+            <Tag color={status}>{text}</Tag>
           </Descriptions.Item>
 
           <Descriptions.Item label="操作时间">

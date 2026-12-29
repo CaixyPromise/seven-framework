@@ -68,6 +68,33 @@ type operationLogRow struct {
 	IsDeleted       bool           `db:"isDeleted"`
 }
 
+// Both schemas bound the indexed fields by characters. PostgreSQL also rejects
+// NUL, and MySQL TEXT limits the encoded bytes of the JSON, not its rune count.
+func logField(value string, limit int) string {
+	value = strings.ToValidUTF8(strings.ReplaceAll(value, "\x00", ""), "\uFFFD")
+	if len(value) <= limit {
+		return value
+	}
+	for i := range value {
+		if limit == 0 {
+			return value[:i]
+		}
+		limit--
+	}
+	return value
+}
+
+func logPayload(value string) string {
+	if len(value) > 65535 {
+		return `{"truncated":true}`
+	}
+	value = logField(value, 65535)
+	if len(value) > 65535 {
+		return `{"truncated":true}`
+	}
+	return value
+}
+
 func (r *Repository) InsertOperationLog(ctx context.Context, item *domain.OperationLog) (int64, error) {
 	exec, err := r.requireExecutor(ctx)
 	if err != nil {
@@ -81,25 +108,25 @@ INSERT INTO sys_operation_log (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	args := []any{
 		nullIfZero(item.UserID),
-		nullIfBlank(item.UserName),
-		nullIfBlank(item.NickName),
-		strings.TrimSpace(item.OperationType),
-		nullIfBlank(item.OperationDesc),
-		nullIfBlank(item.MethodName),
-		nullIfBlank(item.RequestMethod),
-		nullIfBlank(item.RequestURL),
-		nullIfBlank(item.TraceID),
-		nullIfBlank(item.RequestParams),
-		nullIfBlank(item.ResponseResult),
-		nullIfBlank(item.RequestIP),
-		nullIfBlank(item.RequestLocation),
-		nullIfBlank(item.UserAgent),
-		nullIfBlank(item.Browser),
-		nullIfBlank(item.OS),
+		nullIfBlank(logField(item.UserName, 64)),
+		nullIfBlank(logField(item.NickName, 64)),
+		logField(strings.TrimSpace(item.OperationType), 64),
+		nullIfBlank(logField(item.OperationDesc, 255)),
+		nullIfBlank(logField(item.MethodName, 255)),
+		nullIfBlank(logField(item.RequestMethod, 16)),
+		nullIfBlank(logField(item.RequestURL, 512)),
+		nullIfBlank(logField(item.TraceID, 64)),
+		nullIfBlank(logPayload(item.RequestParams)),
+		nullIfBlank(logPayload(item.ResponseResult)),
+		nullIfBlank(logField(item.RequestIP, 64)),
+		nullIfBlank(logField(item.RequestLocation, 128)),
+		nullIfBlank(logField(item.UserAgent, 512)),
+		nullIfBlank(logField(item.Browser, 64)),
+		nullIfBlank(logField(item.OS, 64)),
 		timeOrNow(item.OperationTime),
 		nullIfZero(item.ExecutionTime),
 		item.Status,
-		nullIfBlank(item.ErrorMsg),
+		nullIfBlank(logField(item.ErrorMsg, 4096)),
 		timeOrNow(item.CreateTime),
 		timeOrNow(item.UpdateTime),
 		item.IsDeleted != 0,
@@ -115,7 +142,42 @@ INSERT INTO sys_operation_log (
 	if err != nil {
 		return 0, fmt.Errorf("insert operation log: %w", err)
 	}
-	return lastInsertID(result)
+	// RowsAffected is not an identity. Never use it to finalize an audit.
+	return result.LastInsertId()
+}
+
+// FinishOperationLog can only finalize the original pending row. If the first
+// response was lost, repeating this update never creates or rewrites an audit.
+func (r *Repository) FinishOperationLog(ctx context.Context, id int64, item *domain.OperationLog) error {
+	if id <= 0 || item == nil || (item.Status != 0 && item.Status != 1) {
+		return fmt.Errorf("invalid operation result")
+	}
+	exec, err := r.requireExecutor(ctx)
+	if err != nil {
+		return err
+	}
+	result, err := exec.ExecContext(ctx, exec.Rebind(`UPDATE sys_operation_log
+SET methodName=?, requestUrl=?, requestParams=?, responseResult=?, executionTime=?, status=?, errorMsg=?, updateTime=?
+WHERE id=? AND status=? AND isDeleted=0`),
+		nullIfBlank(logField(item.MethodName, 255)), nullIfBlank(logField(item.RequestURL, 512)),
+		nullIfBlank(logPayload(item.RequestParams)), nullIfBlank(logPayload(item.ResponseResult)),
+		item.ExecutionTime, item.Status, nullIfBlank(logField(item.ErrorMsg, 4096)), time.Now().UTC(),
+		id, domain.OperationPending)
+	if err != nil {
+		return fmt.Errorf("finish operation log: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 1 {
+		return err
+	}
+	existing, err := r.FindOperationLogByID(ctx, id)
+	if err != nil {
+		return err
+	}
+	if existing == nil || existing.Status != item.Status {
+		return fmt.Errorf("operation log no longer pending")
+	}
+	return nil
 }
 
 func (r *Repository) FindOperationLogByID(ctx context.Context, id int64) (*domain.OperationLog, error) {
@@ -227,7 +289,7 @@ func (r *Repository) DeleteOperationLogsBeforeDays(ctx context.Context, days int
 		return 0, err
 	}
 	before := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime < ?`), before)
+	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime < ? AND status <> ?`), before, domain.OperationPending)
 	if err != nil {
 		return 0, fmt.Errorf("clean operation logs: %w", err)
 	}
@@ -239,7 +301,7 @@ func (r *Repository) DeleteOperationLogsByTimeRange(ctx context.Context, start, 
 	if err != nil {
 		return 0, err
 	}
-	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime >= ? AND operationTime <= ?`), start, end)
+	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime >= ? AND operationTime <= ? AND status <> ?`), start, end, domain.OperationPending)
 	if err != nil {
 		return 0, fmt.Errorf("delete operation logs by time range: %w", err)
 	}
@@ -320,19 +382,4 @@ func timeOrNow(value *time.Time) time.Time {
 		return value.UTC()
 	}
 	return time.Now().UTC()
-}
-
-func lastInsertID(result sql.Result) (int64, error) {
-	if result == nil {
-		return 0, fmt.Errorf("last insert id unavailable")
-	}
-	id, err := result.LastInsertId()
-	if err == nil {
-		return id, nil
-	}
-	rows, rowErr := result.RowsAffected()
-	if rowErr == nil && rows > 0 {
-		return rows, nil
-	}
-	return 0, err
 }

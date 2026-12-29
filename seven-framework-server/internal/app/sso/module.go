@@ -143,6 +143,7 @@ func (m *Module) MountPublic(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.Revoke))
 	engine.POST("/sso/oauth2/introspect", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "OAuth 令牌自省",
 		IncludeParams: true,

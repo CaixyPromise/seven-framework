@@ -56,6 +56,12 @@ return deps.Infra.Transactor.WithinTransaction(ctx, func(tx context.Context) err
 - 处理函数需响应 `ctx` 取消，单次上限为 30 秒或本轮调度剩余时间中的较短者。成功返回 `nil`。普通错误和 panic 最多重试 3 次，依次等待约 5 秒、30 秒和 2 分钟。确定无法恢复时返回 `tasks.Permanent(err)`。最终失败保留为 `DEAD`，按任务编号查 `business_task` 日志。
 - 进程中断后，其他实例可在 Outbox 租约过期后重新领取，默认租期 10 分钟。外部操作可能已完成，处理函数应使用 `tasks.ID(ctx)` 或业务唯一键防止重复生效。每次主动提交都会获得新编号。
 
+### 操作日志
+
+已接入 `OperationLogger.Wrap` 的接口按操作性质记录。普通查询、预览和文件上传共用 256 条的内存队列。只读 POST 需在 `OperationLogSpec` 标记 `QueryOnly`。队列已满或写入失败时计数并输出告警，正常停机时在关闭数据库前尽量写完。
+
+登录、导出及其余已接入的写操作，先在 `sys_operation_log` 独立写入「结果待确认」记录（状态 2）。登记失败返回 503，业务不会执行。执行后按同一主键更新为成功（1）或失败（0），更新失败只重试写结果一次。若服务中断或两次更新均失败，按记录编号、操作时间和追踪编号核对实际结果，避免重复执行。日志清理会保留待确认记录。
+
 ## Database identity and relationship contract
 
 Persisted internal entity IDs use signed `BIGINT` columns populated by the

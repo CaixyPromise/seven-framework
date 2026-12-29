@@ -422,6 +422,8 @@ type OperationLogEnricher interface {
 }
 
 type OperationLogSpec struct {
+	// QueryOnly keeps read-only POSTs (search, preview, validation) on the lightweight path.
+	QueryOnly           bool
 	Operation           OperationTypeEnum
 	Description         string
 	IncludeParams       bool

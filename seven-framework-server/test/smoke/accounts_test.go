@@ -14,6 +14,7 @@ import (
 	"time"
 
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	"github.com/pquerna/otp/totp"
 )
 
@@ -22,9 +23,10 @@ type fields = map[string]any
 type session struct {
 	t                                 *testing.T
 	api, origin, device, token, setup string
+	audit                             store.SQLX
 }
 
-func verifyAccounts(t *testing.T, api, origin, identity string) {
+func verifyAccounts(t *testing.T, api, origin, identity, driver, dsn string) {
 	setup := session{t: t, api: api, origin: origin, device: rand.Text()}
 	for key, want := range map[string]string{"title": "Seven Framework", "shortTitle": "Seven", "themePrimaryColor": "blue"} {
 		item := setup.call("/config-client/SEVEN_FRONTEND_METADATA."+key, nil)
@@ -52,7 +54,7 @@ func verifyAccounts(t *testing.T, api, origin, identity string) {
 	checkIdentity(setup.call("/setup/status", nil))
 	t.Log("owner initialized, setup identity verified before and after:", identity)
 
-	admin := session{t: t, api: api, origin: origin, device: rand.Text()}
+	admin := session{t: t, api: api, origin: origin, device: rand.Text(), audit: smokeAuditDB(t, driver, dsn)}
 	admin.login("smokeowner", ownerPassword)
 	if admin.identity("smokeowner") != ownerID {
 		t.Fatal("owner ID changed after login")
@@ -61,9 +63,12 @@ func verifyAccounts(t *testing.T, api, origin, identity string) {
 		t.Fatal("owner has no primary organization")
 	}
 	t.Log("owner signed in with a primary organization")
-	admin.call("/user/create", fields{
+	create := fields{
 		"username": "smokemember", "nickname": "Member", "password": memberPassword, "userGender": 2,
-	})
+	}
+	admin.verifyAuditUnavailable(create)
+	admin.verifyPendingAudit("Aa1!" + rand.Text()[:12])
+	admin.audited("/user/create", create, 0, nil)
 	t.Log("second user created without email")
 
 	member := session{t: t, api: api, origin: origin, device: rand.Text()}
@@ -85,6 +90,7 @@ func verifyAccounts(t *testing.T, api, origin, identity string) {
 		t.Fatal("member session changed during permission checks")
 	}
 	t.Log("role list denied, granted and revoked in the same member session")
+	t.Log("user and permission audits finalized once before response, sensitive values excluded")
 }
 
 func (s session) identity(username string) string {
@@ -178,8 +184,12 @@ func (s session) expect(path string, input any, code int, headers map[string]str
 	var result fields
 	decoder := json.NewDecoder(resp.Body)
 	decoder.UseNumber()
-	if err := decoder.Decode(&result); err != nil || resp.StatusCode != http.StatusOK {
-		s.t.Fatalf("%s: HTTP %d, decode error %v, code %v", req.URL.Path, resp.StatusCode, err, result["code"])
+	wantHTTP := http.StatusOK
+	if code == apperrors.CodeServiceUnavailable {
+		wantHTTP = http.StatusServiceUnavailable
+	}
+	if err := decoder.Decode(&result); err != nil || resp.StatusCode != wantHTTP {
+		s.t.Fatalf("%s: HTTP %d, want %d, decode error %v, code %v", req.URL.Path, resp.StatusCode, wantHTTP, err, result["code"])
 	}
 	if strings.HasSuffix(path, "/oauth2/token") {
 		return result
@@ -187,7 +197,7 @@ func (s session) expect(path string, input any, code int, headers map[string]str
 	if result["code"] != json.Number(strconv.Itoa(code)) {
 		s.t.Fatalf("%s: application code %v, want %d (%v)", req.URL.Path, result["code"], code, result["message"])
 	}
-	if path == "/user/create" && result["data"] != true {
+	if path == "/user/create" && code == 0 && result["data"] != true {
 		s.t.Fatal("create user did not return success")
 	}
 	data, _ := result["data"].(map[string]any)
@@ -244,8 +254,8 @@ func (s session) respondOTP(challenge fields, secret string) fields {
 func (s session) changePermission(action, memberID, secret string) {
 	path := "/admin/temp-permission/" + action
 	payload := fields{"userId": memberID, "permissionCode": "system:role:list", "reason": "smoke test"}
-	challenge := s.expect(path, payload, apperrors.CodeChallengeRequired, nil)
-	s.expect(path, payload, 0, map[string]string{
+	challenge := s.audited(path, payload, apperrors.CodeChallengeRequired, nil)
+	s.audited(path, payload, 0, map[string]string{
 		"Proof-Token": s.required(s.respondOTP(challenge, secret), "proofToken"),
 		"Flow-Nonce":  s.required(challenge, "flowNonce"),
 	})

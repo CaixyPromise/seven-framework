@@ -370,6 +370,7 @@ func (m *Module) templateOperationLogSpec(operation adminfacade.OperationTypeEnu
 	}
 	return adminfacade.OperationLogSpec{
 		Operation:     operation,
+		QueryOnly:     action == "PREVIEW",
 		Description:   description,
 		IncludeParams: false,
 		IncludeResult: false,

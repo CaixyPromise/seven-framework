@@ -44,6 +44,9 @@ type BatchLogoutResult struct {
 	FailureReasons []string
 }
 
+// OperationPending records an accepted audit whose result is not yet confirmed.
+const OperationPending = 2
+
 type OperationLog struct {
 	ID              int64
 	UserID          int64

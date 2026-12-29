@@ -39,6 +39,7 @@ type Facades struct {
 }
 
 type Module struct {
+	writer    *admininfra.AsyncOperationLogWriter
 	service   *adminapp.Service
 	handler   *adminhandler.Handler
 	operation adminfacade.OperationLogger
@@ -75,6 +76,7 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 		deps.Config.Logging.Request.MaskedFields,
 		deps.Config.Logging.Request.MaxFieldLength,
 	)
+	writer := admininfra.NewAsyncOperationLogWriter(repository)
 	service := adminapp.NewService(
 		adminapp.LoginSettings{
 			CaptchaThreshold:     deps.Config.Login.CaptchaThreshold,
@@ -89,7 +91,7 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 		onlineStore,
 		loginFailureStore,
 		repository,
-		admininfra.NewAsyncOperationLogWriter(repository),
+		writer,
 		runtimeLogs,
 		domain.NewService(),
 	)
@@ -98,6 +100,7 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 	handler.BindAuthorization(refs.Auth)
 
 	module := &Module{
+		writer:    writer,
 		service:   service,
 		handler:   handler,
 		operation: operationLogger,
@@ -110,6 +113,10 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 		Operation:     operationLogger,
 	}
 	return module, module.facades, nil
+}
+
+func (m *Module) Shutdown(ctx context.Context) error {
+	return m.writer.Shutdown(ctx)
 }
 
 func (m *Module) Descriptor() core.ModuleDescriptor {
@@ -162,7 +169,7 @@ func (m *Module) Mount(engine route.IRouter) {
 		Description: "查询操作日志详情",
 	}, m.handler.GetOperationLogByID)))
 	engine.POST("/admin/logs/operation/clean", m.wrapPermission("admin:log:clean", m.wrapOperation(adminfacade.OperationLogSpec{
-		Operation:     adminfacade.OperationTypeSystemCacheClear,
+		Operation:     adminfacade.OperationTypeSystemLogClear,
 		Description:   "清理过期操作日志",
 		IncludeParams: true,
 	}, m.handler.CleanExpiredLogs)))
@@ -241,6 +248,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		Description: "查询 Docker 操作详情",
 	}, m.handler.GetDockerOperation)))
 	engine.POST("/admin/docker/operation-integrity/orphans/diagnose", m.wrapPermission("admin:docker:operation-integrity:diagnose", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "诊断 Docker 操作事件孤儿",
 		IncludeParams: true,
@@ -274,6 +282,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 	engine.GET("/admin/docker/containers/:id/stats/stream", m.wrapPermission("admin:docker:container:query", m.handler.StreamDockerContainerStats))
 	engine.GET("/admin/docker/containers/:id/terminal", m.wrapPermission("admin:docker:container:terminal", m.handler.OpenDockerContainerTerminal))
 	engine.POST("/admin/docker/containers/cleanup/preview", m.wrapPermission("admin:docker:container:delete", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerContainerDelete,
 		Description:   "预览清理停止的 Docker 容器",
 		IncludeParams: true,
@@ -299,7 +308,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.RestartDockerContainer)))
 	engine.GET("/admin/docker/containers/:id/compose-export", m.wrapPermission("admin:docker:container:query", m.wrapOperation(adminfacade.OperationLogSpec{
-		Operation:     adminfacade.OperationTypeOther,
+		Operation:     adminfacade.OperationTypeDataExport,
 		Description:   "导出 Docker Compose",
 		IncludeParams: true,
 	}, m.handler.ExportDockerContainerCompose)))
@@ -339,6 +348,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.PullRemoteDockerImage)))
 	engine.POST("/admin/docker/images/cleanup/preview", m.wrapPermission("admin:docker:image:delete", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerImageDelete,
 		Description:   "预览清理 Docker dangling 镜像",
 		IncludeParams: true,
@@ -353,11 +363,12 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		Description: "查询 Docker 镜像关联容器",
 	}, m.handler.GetLocalDockerImageContainers)))
 	engine.GET("/admin/docker/images/local/:id/export", m.wrapPermission("admin:docker:image:query", m.wrapOperation(adminfacade.OperationLogSpec{
-		Operation:     adminfacade.OperationTypeOther,
+		Operation:     adminfacade.OperationTypeDataExport,
 		Description:   "导出 Docker 镜像",
 		IncludeParams: true,
 	}, m.handler.ExportLocalDockerImage)))
 	engine.POST("/admin/docker/images/local/:id/startup-preview", m.wrapPermission("admin:docker:image:startup-preview", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "预览 Docker 镜像启动配置",
 		IncludeParams: true,
@@ -397,11 +408,13 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.UpdateDockerComposeProject)))
 	engine.POST("/admin/docker/compose/projects/:projectId/preview", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "预览 Docker Compose 项目",
 		IncludeParams: true,
 	}, m.handler.PreviewDockerComposeProject)))
 	engine.POST("/admin/docker/compose/projects/:projectId/validate", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "校验 Docker Compose 项目",
 		IncludeParams: true,
@@ -422,16 +435,19 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.RestartDockerComposeProject)))
 	engine.POST("/admin/docker/compose/projects/:projectId/ps", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "查询 Docker Compose 项目 PS",
 		IncludeParams: true,
 	}, m.handler.DockerComposeProjectPS)))
 	engine.POST("/admin/docker/compose/projects/:projectId/logs", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "读取 Docker Compose 项目 Logs",
 		IncludeParams: true,
 	}, m.handler.DockerComposeProjectLogs)))
 	engine.POST("/admin/docker/compose/workspace/check", m.wrapPermission("admin:docker:compose:workspace:check", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "检查 Docker Compose 工作目录",
 		IncludeParams: true,
@@ -441,27 +457,32 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		Description: "查询 Docker Compose Builder 元数据",
 	}, m.handler.GetDockerComposeBuilderMetadata)))
 	engine.POST("/admin/docker/compose/yaml/validate", m.wrapPermission("admin:docker:compose:yaml:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "校验 Docker Compose YAML",
 		IncludeParams: true,
 	}, m.handler.ValidateDockerComposeYaml)))
 	engine.POST("/admin/docker/compose/dockerfile/preview", m.wrapPermission("admin:docker:compose:dockerfile:preview", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "预览 Dockerfile 构建配置",
 		IncludeParams: true,
 	}, m.handler.PreviewDockerfileBuild)))
 	engine.POST("/admin/docker/compose/preview-with-files", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "带文件预览 Docker Compose",
 		IncludeParams: true,
 	}, m.handler.PreviewDockerComposeWithFiles)))
 
 	engine.POST("/admin/docker/compose/validate", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "校验 Docker Compose",
 		IncludeParams: true,
 	}, m.handler.ValidateDockerCompose)))
 	engine.POST("/admin/docker/compose/preview", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeDockerComposeValidate,
 		Description:   "预览 Docker Compose",
 		IncludeParams: true,
@@ -482,11 +503,13 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.RestartDockerCompose)))
 	engine.POST("/admin/docker/compose/ps", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "查询 Docker Compose PS",
 		IncludeParams: true,
 	}, m.handler.DockerComposePS)))
 	engine.POST("/admin/docker/compose/logs", m.wrapPermission("admin:docker:compose:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "读取 Docker Compose Logs",
 		IncludeParams: true,
@@ -502,6 +525,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.CreateDockerVolume)))
 	engine.POST("/admin/docker/volumes/prune/preview", m.wrapPermission("admin:docker:volume:prune", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "预览清理 Docker Volume",
 		IncludeParams: true,
@@ -531,6 +555,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		IncludeParams: true,
 	}, m.handler.CreateDockerNetwork)))
 	engine.POST("/admin/docker/networks/prune/preview", m.wrapPermission("admin:docker:network:prune", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "预览清理 Docker Network",
 		IncludeParams: true,
@@ -565,6 +590,7 @@ func (m *Module) mountDocker(engine route.IRouter) {
 		Description: "查询 Docker daemon 配置",
 	}, m.handler.GetDockerDaemonConfig)))
 	engine.POST("/admin/docker/daemon/config/validate", m.wrapPermission("admin:docker:config:validate", m.wrapOperation(adminfacade.OperationLogSpec{
+		QueryOnly:     true,
 		Operation:     adminfacade.OperationTypeOther,
 		Description:   "校验 Docker daemon 配置",
 		IncludeParams: true,

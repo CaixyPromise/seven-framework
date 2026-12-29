@@ -145,6 +145,15 @@ type recordingOAuthOperationLogFacade struct {
 	last adminfacade.OperationLogEntry
 }
 
+func (f *recordingOAuthOperationLogFacade) BeginAudit(context.Context, adminfacade.OperationLogEntry) (int64, error) {
+	return 1, nil
+}
+
+func (f *recordingOAuthOperationLogFacade) FinishAudit(ctx context.Context, _ int64, entry adminfacade.OperationLogEntry) error {
+	f.SaveLogAsync(ctx, entry)
+	return nil
+}
+
 func (f *recordingOAuthOperationLogFacade) SaveLogAsync(_ context.Context, entry adminfacade.OperationLogEntry) {
 	f.last = entry
 }

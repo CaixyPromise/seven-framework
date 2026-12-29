@@ -1399,7 +1399,7 @@ declare namespace API {
     operationTime?: string;
     /** 执行时间（毫秒） */
     executionTime?: number;
-    /** 操作状态：0失败 1成功 */
+    /** 操作状态：0失败 1成功 2结果待确认 */
     status?: number;
     /** 错误消息 */
     errorMsg?: string;

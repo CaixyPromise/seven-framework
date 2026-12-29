@@ -471,10 +471,27 @@ func (s *Service) SaveLogAsync(ctx context.Context, entry adminfacade.OperationL
 
 func (s *Service) SaveLog(ctx context.Context, entry adminfacade.OperationLogEntry) error {
 	if s.oplogRepo == nil {
-		return nil
+		return apperrors.ServiceUnavailable("操作日志不可用")
 	}
 	_, err := s.oplogRepo.InsertOperationLog(ctx, ptr(mapOperationEntry(entry)))
 	return err
+}
+
+// BeginAudit commits the attempt independently of the business transaction.
+func (s *Service) BeginAudit(ctx context.Context, entry adminfacade.OperationLogEntry) (int64, error) {
+	if s.oplogRepo == nil {
+		return 0, apperrors.ServiceUnavailable("操作日志不可用")
+	}
+	item := mapOperationEntry(entry)
+	item.Status = domain.OperationPending
+	return s.oplogRepo.InsertOperationLog(ctx, &item)
+}
+
+func (s *Service) FinishAudit(ctx context.Context, id int64, entry adminfacade.OperationLogEntry) error {
+	if s.oplogRepo == nil {
+		return apperrors.ServiceUnavailable("操作日志不可用")
+	}
+	return s.oplogRepo.FinishOperationLog(ctx, id, ptr(mapOperationEntry(entry)))
 }
 
 func (s *Service) GetOperationLogs(ctx context.Context, request adminfacade.OperationLogQueryRequest) (*adminfacade.PageResult[adminfacade.OperationLogVO], error) {
@@ -1000,6 +1017,9 @@ func sessionActivity(item ssofacade.SessionRecord) time.Time {
 }
 
 func mapStatusText(status int) string {
+	if status == domain.OperationPending {
+		return "结果待确认"
+	}
 	if status == 1 {
 		return "成功"
 	}

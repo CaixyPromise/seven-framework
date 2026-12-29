@@ -95,7 +95,7 @@ func TestSmoke(t *testing.T) {
 				t.Log(string(run(t, isolated(dir, bin+"/doctor", dir+"/configs"))))
 			}
 			start(t, isolated(dir, server, args...), "tcp", addr)
-			verifyAccounts(t, "http://"+addr+"/api", origin, identity)
+			verifyAccounts(t, "http://"+addr+"/api", origin, identity, driver, dsn("seven_smoke"))
 			verifyOAuthStorage(t, driver, dsn("seven_smoke"))
 			verifyMailStorage(t, driver, dsn("seven_smoke"))
 			verifyBusinessTasks(t, driver, dsn("seven_smoke"))
