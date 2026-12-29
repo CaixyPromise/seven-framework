@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"crypto/rand"
 	stdjson "encoding/json"
 	"fmt"
 	"log"
@@ -10,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/domain"
 	adminfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	jsoncompat "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/json"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/response"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/securitycontext"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
@@ -23,11 +24,12 @@ import (
 
 type operationLogSink interface {
 	SaveLogAsync(context.Context, adminfacade.OperationLogEntry)
-	BeginAudit(context.Context, adminfacade.OperationLogEntry) (int64, error)
-	FinishAudit(context.Context, int64, adminfacade.OperationLogEntry) error
+	CheckAuditStorage(context.Context) error
+	SaveLog(context.Context, adminfacade.OperationLogEntry) error
 }
 
 type OperationLogger struct {
+	retry   func(context.Context, adminfacade.OperationLogEntry) (string, error)
 	service operationLogSink
 	cfg     config.RequestLoggingConfig
 }
@@ -37,6 +39,11 @@ func NewOperationLogger(service operationLogSink, cfg config.RequestLoggingConfi
 		return nil
 	}
 	return &OperationLogger{service: service, cfg: cfg}
+}
+
+// BindAuditRetry enables the existing durable task queue for failed final inserts.
+func (l *OperationLogger) BindAuditRetry(enqueue func(context.Context, adminfacade.OperationLogEntry) (string, error)) {
+	l.retry = enqueue
 }
 
 func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.HandlerFunc) app.HandlerFunc {
@@ -78,27 +85,52 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 			}
 		}
 
-		var auditID int64
-		if requiresAudit(spec, entry.RequestMethod) {
-			// At this point completion enrichers have not removed sensitive path
-			// parameters yet. Only persist the route template and actor.
-			pending := entry
-			pending.MethodName, pending.RequestURL = reqCtx.FullPath(), reqCtx.FullPath()
-			pending.RequestParams, pending.ResponseResult, pending.ErrorMsg = "", "", ""
-			pending.Status = domain.OperationPending
-			auditCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			id, err := l.service.BeginAudit(auditCtx, pending)
+		critical := requiresAudit(spec, entry.RequestMethod)
+		committed := false
+		if critical {
+			entry.AuditKey = rand.Text()
+			checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			err := l.service.CheckAuditStorage(checkCtx)
 			cancel()
-			if err != nil || id <= 0 {
-				log.Printf("operation_audit_unavailable type=%s", spec.Operation)
+			if err != nil {
+				entry.Status = 0
+				entry.ExecutionTime = time.Since(startedAt).Milliseconds()
+				l.retryAudit(entry, reqCtx.FullPath())
 				response.Error(reqCtx, apperrors.ServiceUnavailable("暂时无法记录操作，请稍后重试"))
 				return
 			}
-			auditID = id
+			if spec.MutationAudit {
+				ctx = adminfacade.WithMutationAudit(ctx, func(txCtx context.Context) error {
+					// Nested writes share one audit. A rolled-back transaction (including
+					// a serialization retry) never suppresses the next attempt.
+					_, first, managed, err := store.GetOrCreateTransactionResource(txCtx, "audit:"+entry.AuditKey, func() (any, error) { return true, nil })
+					if err != nil || !managed {
+						return apperrors.ServiceUnavailable("暂时无法记录操作，请稍后重试")
+					}
+					if !first || committed {
+						return nil
+					}
+					item := entry
+					item.ExecutionTime = time.Since(startedAt).Milliseconds()
+					item.RequestParams = appendStepUpProofAuditMetadata(item.RequestParams, reqCtx, l.cfg)
+					if err := l.appendAudit(txCtx, item); err != nil {
+						log.Printf("operation_audit_rollback key=%s", entry.AuditKey)
+						return apperrors.ServiceUnavailable("暂时无法记录操作，请稍后重试")
+					}
+					store.RegisterAfterCommit(txCtx, func() { committed = true })
+					return nil
+				})
+			}
 		}
 
 		defer func() {
 			recovered := recover()
+			if committed {
+				if recovered != nil {
+					panic(recovered)
+				}
+				return
+			}
 			entry.ExecutionTime = time.Since(startedAt).Milliseconds()
 			if recovered != nil {
 				entry.Status, entry.ErrorMsg = 0, "操作异常中断"
@@ -118,8 +150,10 @@ func (l *OperationLogger) Wrap(spec adminfacade.OperationLogSpec, handler app.Ha
 			}
 			entry.RequestParams = appendStepUpProofAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
 			entry.RequestParams = appendLoginPunishmentAuditMetadata(entry.RequestParams, reqCtx, l.cfg)
-			if auditID != 0 {
-				l.finishAudit(auditID, entry)
+			if critical {
+				if err := l.appendAudit(context.Background(), entry); err != nil {
+					l.retryAudit(entry, reqCtx.FullPath())
+				}
 			} else {
 				l.service.SaveLogAsync(context.Background(), entry)
 			}
@@ -144,18 +178,29 @@ func requiresAudit(spec adminfacade.OperationLogSpec, method string) bool {
 	return !spec.QueryOnly && method != http.MethodGet && method != http.MethodHead && method != http.MethodOptions
 }
 
-func (l *OperationLogger) finishAudit(id int64, entry adminfacade.OperationLogEntry) {
-	// Never retry the handler or report a failed write as a failed operation.
-	// The original audit remains pending if both bounded updates fail.
-	for attempt := 0; attempt < 2; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		err := l.service.FinishAudit(ctx, id, entry)
-		cancel()
+func (l *OperationLogger) appendAudit(ctx context.Context, entry adminfacade.OperationLogEntry) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return l.service.SaveLog(ctx, entry)
+}
+
+// Retry only an immutable event summary. Never enqueue request bodies, session
+// data, raw paths or business commands.
+func (l *OperationLogger) retryAudit(entry adminfacade.OperationLogEntry, route string) {
+	if l.retry != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		id, err := l.retry(ctx, adminfacade.OperationLogEntry{
+			AuditKey: entry.AuditKey, UserID: entry.UserID, OperationType: entry.OperationType,
+			OperationDesc: entry.OperationDesc, MethodName: route, RequestURL: route, RequestMethod: entry.RequestMethod,
+			TraceID: entry.TraceID, OperationTime: entry.OperationTime, ExecutionTime: entry.ExecutionTime, Status: entry.Status,
+		})
 		if err == nil {
+			log.Printf("operation_audit_queued key=%s task=%s", entry.AuditKey, id)
 			return
 		}
 	}
-	log.Printf("operation_audit_result_unconfirmed id=%d", id)
+	log.Printf("operation_audit_failed key=%s type=%s actor=%d status=%d", entry.AuditKey, entry.OperationType, entry.UserID, entry.Status)
 }
 
 func applyLoginPunishmentAuditStatus(reqCtx *app.RequestContext, entry *adminfacade.OperationLogEntry) {

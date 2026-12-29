@@ -316,6 +316,15 @@ func assertLatestHistoryForwardOnlyDownRejected(t *testing.T, ctx context.Contex
 func seedUpgradeFixture(t *testing.T, ctx context.Context, db execQueryRower, dialect string) {
 	t.Helper()
 	const id int64 = 9202607301002
+	// The previous writer could leave an attempt without a final outcome.
+	// An upgrade must neither invent a result nor expose this row to cleanup.
+	seed := "INSERT INTO sys_operation_log (id, operationType, status) VALUES (9202607301003, 'OTHER', 2)"
+	if normalizeDialect(dialect) == "postgres" {
+		seed = "INSERT INTO sys_operation_log (id, \"operationType\", status) VALUES (9202607301003, 'OTHER', 2)"
+	}
+	if _, err := db.ExecContext(ctx, seed); err != nil {
+		t.Fatalf("seed historical audit: %v", err)
+	}
 	if normalizeDialect(dialect) == "postgres" {
 		_, err := db.ExecContext(ctx, `
 INSERT INTO sys_config_group
@@ -339,6 +348,14 @@ VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 func assertUpgradeFixturePreserved(t *testing.T, ctx context.Context, db execQueryRower, dialect string) {
 	t.Helper()
 	const id int64 = 9202607301002
+	audit := "SELECT COUNT(*) FROM sys_operation_log WHERE id=9202607301003 AND status=2 AND isAudit AND auditKey IS NULL"
+	if normalizeDialect(dialect) == "postgres" {
+		audit = "SELECT COUNT(*) FROM sys_operation_log WHERE id=9202607301003 AND status=2 AND \"isAudit\" AND \"auditKey\" IS NULL"
+	}
+	var kept int
+	if err := db.QueryRowContext(ctx, audit).Scan(&kept); err != nil || kept != 1 {
+		t.Fatalf("historical audit changed: count=%d err=%v", kept, err)
+	}
 	query := `SELECT groupCode, groupName, status FROM sys_config_group WHERE id=?`
 	if normalizeDialect(dialect) == "postgres" {
 		query = `SELECT "groupCode", "groupName", "status" FROM sys_config_group WHERE "id"=$1`

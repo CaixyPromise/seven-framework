@@ -301,7 +301,9 @@ export default function HomePage() {
                         '系统操作'}
                     </strong>
                     <small>
-                      {log.nickName || log.userName || '系统'} ·{' '}
+                      {log.nickName ||
+                        log.userName ||
+                        (log.userId && String(log.userId) !== '0' ? '用户 ' + log.userId : '—')} ·{' '}
                       {formatDate(log.operationTime || log.createTime)}
                     </small>
                   </div>

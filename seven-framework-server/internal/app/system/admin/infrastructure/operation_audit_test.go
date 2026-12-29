@@ -16,59 +16,78 @@ import (
 )
 
 type auditRecorder struct {
-	t                        *testing.T
-	started, finished, async int
-	failures                 int
-	last                     adminfacade.OperationLogEntry
+	t                      *testing.T
+	checked, writes, async int
+	unavailable, writeErr  bool
+	last                   adminfacade.OperationLogEntry
 }
 
 func (a *auditRecorder) SaveLogAsync(context.Context, adminfacade.OperationLogEntry) { a.async++ }
 
-func (a *auditRecorder) BeginAudit(ctx context.Context, e adminfacade.OperationLogEntry) (int64, error) {
-	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil || e.Status != domain.OperationPending || e.RequestURL != "/items/:id" || e.MethodName != e.RequestURL || e.RequestParams != "" {
-		a.t.Fatal("unsafe or unbounded pre-write")
+func (a *auditRecorder) CheckAuditStorage(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		a.t.Fatal("unbounded storage check")
 	}
-	a.started++
-	return 42, nil
-}
-
-func (a *auditRecorder) FinishAudit(ctx context.Context, id int64, e adminfacade.OperationLogEntry) error {
-	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil || id != 42 {
-		a.t.Fatal("invalid completion context or ID")
-	}
-	a.finished++
-	if a.finished <= a.failures {
+	a.checked++
+	if a.unavailable {
 		return errors.New("unavailable")
 	}
-	a.last = e
 	return nil
 }
 
-func TestAuditBeforeActionAndBoundedCompletion(t *testing.T) {
-	for _, failures := range []int{0, 1, 2} {
-		sink := &auditRecorder{t: t, failures: failures}
-		request, cancel := context.WithCancel(t.Context())
+func (a *auditRecorder) SaveLog(ctx context.Context, e adminfacade.OperationLogEntry) error {
+	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil || e.AuditKey == "" {
+		a.t.Fatal("missing identity or invalid audit context")
+	}
+	a.writes++
+	a.last = e
+	if a.writeErr {
+		return errors.New("insert failed")
+	}
+	return nil
+}
+
+func TestAuditAppendsOnlyFinalOutcome(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		sink := &auditRecorder{t: t, writeErr: fail}
+		ctx, cancel := context.WithCancel(t.Context())
 		c := app.NewContext(0)
 		c.SetFullPath("/items/:id")
 		c.Request.Header.SetMethod("POST")
 		c.Request.SetRequestURI("/items/7?token=private")
-		calls := 0
+		c.Request.SetBodyString("private")
+		c.Request.Header.Set("Content-Type", "text/plain")
+		calls, retries := 0, 0
 		logger := NewOperationLogger(sink, config.RequestLoggingConfig{})
+		logger.BindAuditRetry(func(ctx context.Context, e adminfacade.OperationLogEntry) (string, error) {
+			retries++
+			if ctx.Err() != nil || e.AuditKey != sink.last.AuditKey || e.Status != 1 || e.RequestURL != "/items/:id" || e.RequestParams != "" || e.ResponseResult != "" || e.ErrorMsg != "" {
+				t.Fatal("unsafe or non-idempotent retry")
+			}
+			return "task", nil
+		})
 		logger.Wrap(adminfacade.OperationLogSpec{Operation: adminfacade.OperationTypeOther, IncludeParams: true}, func(_ context.Context, c *app.RequestContext) {
 			calls++
-			if sink.started != 1 {
-				t.Fatal("action started without audit")
+			if sink.checked != 1 || sink.writes != 0 {
+				t.Fatal("audit was written before the outcome")
 			}
 			cancel()
 			c.SetStatusCode(201)
-		})(request, c)
+		})(ctx, c)
 		cancel()
-		if calls != 1 || sink.async != 0 || sink.finished != min(failures+1, 2) || c.Response.StatusCode() != 201 {
-			t.Fatalf("failures=%d handler=%d updates=%d async=%d", failures, calls, sink.finished, sink.async)
+		if calls != 1 || sink.async != 0 || sink.writes != 1 || sink.last.Status != 1 || sink.last.RequestURL != "/items/7" || (retries == 1) != fail || c.Response.StatusCode() != 201 {
+			t.Fatalf("fail=%v calls=%d writes=%d retries=%d", fail, calls, sink.writes, retries)
 		}
-		if failures < 2 && (sink.last.Status != 1 || sink.last.RequestURL != "/items/7" || strings.Contains(sink.last.RequestParams, "private")) {
-			t.Fatal("lost result or leaked query")
-		}
+	}
+}
+
+func TestAuditUnavailableBlocksAction(t *testing.T) {
+	sink := &auditRecorder{t: t, unavailable: true}
+	c := app.NewContext(0)
+	c.Request.Header.SetMethod("POST")
+	NewOperationLogger(sink, config.RequestLoggingConfig{}).Wrap(adminfacade.OperationLogSpec{}, func(context.Context, *app.RequestContext) { t.Fatal("unexpected side effect") })(t.Context(), c)
+	if sink.writes != 0 || c.Response.StatusCode() != 503 {
+		t.Fatalf("writes=%d status=%d", sink.writes, c.Response.StatusCode())
 	}
 }
 
@@ -78,7 +97,7 @@ func TestAuditPanicIsRecordedWithoutPanicContents(t *testing.T) {
 	c.SetFullPath("/items/:id")
 	c.Request.Header.SetMethod("DELETE")
 	defer func() {
-		if recover() != "private" || sink.finished != 1 || sink.last.Status != 0 || sink.last.ErrorMsg == "" || strings.Contains(sink.last.ErrorMsg, "private") {
+		if recover() != "private" || sink.writes != 1 || sink.last.Status != 0 || sink.last.ErrorMsg == "" || strings.Contains(sink.last.ErrorMsg, "private") {
 			t.Fatal("panic must be recorded safely and propagated")
 		}
 	}()
@@ -121,16 +140,16 @@ type slowOperationStore struct {
 	saved            atomic.Int32
 }
 
-func (s *slowOperationStore) InsertOperationLog(ctx context.Context, _ *domain.OperationLog) (int64, error) {
+func (s *slowOperationStore) InsertOperationLog(ctx context.Context, _ *domain.OperationLog) error {
 	n := s.saved.Add(1)
 	if n == 1 {
 		close(s.started)
 	}
 	select {
 	case <-ctx.Done():
-		return 0, ctx.Err()
+		return ctx.Err()
 	case <-s.release:
-		return int64(n), nil
+		return nil
 	}
 }
 
@@ -184,12 +203,12 @@ type panicOnceStore struct {
 	calls int
 }
 
-func (db *panicOnceStore) InsertOperationLog(context.Context, *domain.OperationLog) (int64, error) {
+func (db *panicOnceStore) InsertOperationLog(context.Context, *domain.OperationLog) error {
 	db.calls++
 	if db.calls == 1 {
 		panic("private")
 	}
-	return 1, nil
+	return nil
 }
 
 func TestOrdinaryQueueContinuesAfterPanic(t *testing.T) {

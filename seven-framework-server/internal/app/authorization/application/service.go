@@ -13,6 +13,7 @@ import (
 	authorizationfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/authorization/facade"
 	challengefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/challenge/facade"
 	ssofacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/sso/facade"
+	adminfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/facade"
 	cachegovernancefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/cache_governance/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	cacheinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/cache"
@@ -2560,7 +2561,7 @@ func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, fn func(c
 		if err := fn(txCtx); err != nil {
 			return false, err
 		}
-		return true, nil
+		return true, adminfacade.AppendMutationAudit(txCtx)
 	})
 }
 

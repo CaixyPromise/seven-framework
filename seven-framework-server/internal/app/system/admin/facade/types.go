@@ -395,6 +395,7 @@ type RuntimeLogStreamEvent struct {
 }
 
 type OperationLogEntry struct {
+	AuditKey        string // Server-generated, shared by all attempts to append the same audit.
 	UserID          int64
 	UserName        string
 	NickName        string
@@ -422,6 +423,8 @@ type OperationLogEnricher interface {
 }
 
 type OperationLogSpec struct {
+	// MutationAudit allows a user or permission mutation to commit its audit atomically.
+	MutationAudit bool
 	// QueryOnly keeps read-only POSTs (search, preview, validation) on the lightweight path.
 	QueryOnly           bool
 	Operation           OperationTypeEnum

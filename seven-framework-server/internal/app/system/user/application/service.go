@@ -13,6 +13,7 @@ import (
 	credentialfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/credential/facade"
 	filefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/file/facade"
 	ssofacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/sso/facade"
+	adminfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/facade"
 	cachegovernancefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/cache_governance/facade"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/domain"
 	userfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/facade"
@@ -482,7 +483,12 @@ func (s *Service) UpdateSelfEmail(ctx context.Context, command userfacade.Update
 	if count > 0 {
 		return apperrors.Params("邮箱已存在")
 	}
-	return s.repo.UpdateEmail(ctx, command.UserID, requestedEmail)
+	return s.withTx(ctx, func(txCtx context.Context) error {
+		if err := s.repo.UpdateEmail(txCtx, command.UserID, requestedEmail); err != nil {
+			return err
+		}
+		return adminfacade.AppendMutationAudit(txCtx)
+	})
 }
 
 // CommitCurrentUserAvatar authorizes the user target and atomically replaces
@@ -1691,7 +1697,7 @@ func (s *Service) withAuthorizationInvalidationBoundary(ctx context.Context, bou
 		if err := fn(txCtx); err != nil {
 			return false, err
 		}
-		return true, nil
+		return true, adminfacade.AppendMutationAudit(txCtx)
 	})
 }
 

@@ -80,7 +80,7 @@ func (w *AsyncOperationLogWriter) save(parent context.Context, item domain.Opera
 	}()
 	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
 	defer cancel()
-	if _, err := w.repository.InsertOperationLog(ctx, &item); err != nil {
+	if err := w.repository.InsertOperationLog(ctx, &item); err != nil {
 		w.recordLoss("insert_failed")
 	}
 }

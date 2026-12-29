@@ -3,8 +3,8 @@ package domain
 import "context"
 
 type OperationLogRepository interface {
-	InsertOperationLog(ctx context.Context, item *OperationLog) (int64, error)
-	FinishOperationLog(ctx context.Context, id int64, item *OperationLog) error
+	CheckAuditStorage(ctx context.Context) error
+	InsertOperationLog(ctx context.Context, item *OperationLog) error
 	FindOperationLogByID(ctx context.Context, id int64) (*OperationLog, error)
 	QueryOperationLogs(ctx context.Context, query OperationLogPageQuery) ([]OperationLog, int64, error)
 	DeleteOperationLogsBeforeDays(ctx context.Context, days int) (int64, error)

@@ -15,8 +15,8 @@ import (
 var operationLogSQL = store.MustNewPostgresRenderer([]string{
 	"userId", "userName", "nickName", "operationType", "operationDesc", "methodName", "requestMethod", "requestUrl",
 	"traceId", "requestParams", "responseResult", "requestIp", "requestLocation", "userAgent", "operationTime",
-	"executionTime", "errorMsg", "createTime", "updateTime", "isDeleted",
-}, "isDeleted")
+	"executionTime", "errorMsg", "auditKey", "isAudit", "createTime", "updateTime", "isDeleted",
+}, "isDeleted", "isAudit")
 
 type Repository struct {
 	db *sqlx.DB
@@ -95,17 +95,30 @@ func logPayload(value string) string {
 	return value
 }
 
-func (r *Repository) InsertOperationLog(ctx context.Context, item *domain.OperationLog) (int64, error) {
+// CheckAuditStorage checks the table and INSERT permission without writing a row.
+func (r *Repository) CheckAuditStorage(ctx context.Context) error {
 	exec, err := r.requireExecutor(ctx)
 	if err != nil {
-		return 0, err
+		return err
+	}
+	_, err = exec.ExecContext(ctx, exec.Rebind("INSERT INTO sys_operation_log (operationType, status, isAudit, auditKey) SELECT 'OTHER', 0, TRUE, NULL WHERE FALSE"))
+	return err
+}
+
+func (r *Repository) InsertOperationLog(ctx context.Context, item *domain.OperationLog) error {
+	if item == nil || (item.Status != 0 && item.Status != 1) || item.IsDeleted != 0 {
+		return fmt.Errorf("invalid operation log")
+	}
+	exec, err := r.requireExecutor(ctx)
+	if err != nil {
+		return err
 	}
 	query := exec.Rebind(`
 INSERT INTO sys_operation_log (
 	userId, userName, nickName, operationType, operationDesc, methodName, requestMethod, requestUrl,
 	traceId, requestParams, responseResult, requestIp, requestLocation, userAgent, browser, os, operationTime,
-	executionTime, status, errorMsg, createTime, updateTime, isDeleted
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	executionTime, status, errorMsg, createTime, updateTime, isDeleted, isAudit, auditKey
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	args := []any{
 		nullIfZero(item.UserID),
 		nullIfBlank(logField(item.UserName, 64)),
@@ -129,55 +142,21 @@ INSERT INTO sys_operation_log (
 		nullIfBlank(logField(item.ErrorMsg, 4096)),
 		timeOrNow(item.CreateTime),
 		timeOrNow(item.UpdateTime),
-		item.IsDeleted != 0,
+		false, item.AuditKey != "", nullIfBlank(item.AuditKey),
 	}
-	if store.IsPostgres(r.db) {
-		var id int64
-		if err := exec.QueryRowxContext(ctx, query+" RETURNING id", args...).Scan(&id); err != nil {
-			return 0, fmt.Errorf("insert operation log: %w", err)
+	_, err = exec.ExecContext(ctx, query, args...)
+	if err == nil {
+		return nil
+	}
+	// A lost acknowledgement can cause a retry. Only the server-generated
+	// key identifies the same event. A client may reuse a trace ID.
+	if item.AuditKey != "" && store.SQLXFromContext(ctx) == nil {
+		var status int
+		if lookupErr := exec.QueryRowxContext(ctx, exec.Rebind("SELECT status FROM sys_operation_log WHERE auditKey = ?"), item.AuditKey).Scan(&status); lookupErr == nil && status == item.Status {
+			return nil
 		}
-		return id, nil
 	}
-	result, err := exec.ExecContext(ctx, query, args...)
-	if err != nil {
-		return 0, fmt.Errorf("insert operation log: %w", err)
-	}
-	// RowsAffected is not an identity. Never use it to finalize an audit.
-	return result.LastInsertId()
-}
-
-// FinishOperationLog can only finalize the original pending row. If the first
-// response was lost, repeating this update never creates or rewrites an audit.
-func (r *Repository) FinishOperationLog(ctx context.Context, id int64, item *domain.OperationLog) error {
-	if id <= 0 || item == nil || (item.Status != 0 && item.Status != 1) {
-		return fmt.Errorf("invalid operation result")
-	}
-	exec, err := r.requireExecutor(ctx)
-	if err != nil {
-		return err
-	}
-	result, err := exec.ExecContext(ctx, exec.Rebind(`UPDATE sys_operation_log
-SET methodName=?, requestUrl=?, requestParams=?, responseResult=?, executionTime=?, status=?, errorMsg=?, updateTime=?
-WHERE id=? AND status=? AND isDeleted=0`),
-		nullIfBlank(logField(item.MethodName, 255)), nullIfBlank(logField(item.RequestURL, 512)),
-		nullIfBlank(logPayload(item.RequestParams)), nullIfBlank(logPayload(item.ResponseResult)),
-		item.ExecutionTime, item.Status, nullIfBlank(logField(item.ErrorMsg, 4096)), time.Now().UTC(),
-		id, domain.OperationPending)
-	if err != nil {
-		return fmt.Errorf("finish operation log: %w", err)
-	}
-	n, err := result.RowsAffected()
-	if err != nil || n == 1 {
-		return err
-	}
-	existing, err := r.FindOperationLogByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if existing == nil || existing.Status != item.Status {
-		return fmt.Errorf("operation log no longer pending")
-	}
-	return nil
+	return fmt.Errorf("insert operation log: %w", err)
 }
 
 func (r *Repository) FindOperationLogByID(ctx context.Context, id int64) (*domain.OperationLog, error) {
@@ -191,7 +170,7 @@ SELECT id, userId, userName, nickName, operationType, operationDesc, methodName,
 	traceId, requestParams, responseResult, requestIp, requestLocation, userAgent, browser, os, operationTime, executionTime,
 	status, errorMsg, createTime, updateTime, isDeleted
 FROM sys_operation_log
-WHERE id = ? AND isDeleted = 0
+WHERE id = ? AND isDeleted = 0 AND status IN (0, 1)
 LIMIT 1`)
 	if err := sqlx.GetContext(ctx, exec, &row, query, id); err != nil {
 		if err == sql.ErrNoRows {
@@ -216,7 +195,7 @@ func (r *Repository) QueryOperationLogs(ctx context.Context, query domain.Operat
 	if size <= 0 {
 		size = 10
 	}
-	whereParts := []string{"isDeleted = 0"}
+	whereParts := []string{"isDeleted = 0", "status IN (0, 1)"}
 	args := make([]any, 0, 8)
 	if query.UserID > 0 {
 		whereParts = append(whereParts, "userId = ?")
@@ -288,8 +267,8 @@ func (r *Repository) DeleteOperationLogsBeforeDays(ctx context.Context, days int
 	if err != nil {
 		return 0, err
 	}
-	before := time.Now().UTC().Add(-time.Duration(days) * 24 * time.Hour)
-	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime < ? AND status <> ?`), before, domain.OperationPending)
+	before := time.Now().UTC().AddDate(0, 0, -days)
+	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime < ? AND isAudit = FALSE`), before)
 	if err != nil {
 		return 0, fmt.Errorf("clean operation logs: %w", err)
 	}
@@ -301,7 +280,7 @@ func (r *Repository) DeleteOperationLogsByTimeRange(ctx context.Context, start, 
 	if err != nil {
 		return 0, err
 	}
-	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime >= ? AND operationTime <= ? AND status <> ?`), start, end, domain.OperationPending)
+	result, err := exec.ExecContext(ctx, exec.Rebind(`DELETE FROM sys_operation_log WHERE operationTime >= ? AND operationTime <= ? AND isAudit = FALSE`), start, end)
 	if err != nil {
 		return 0, fmt.Errorf("delete operation logs by time range: %w", err)
 	}

@@ -11,9 +11,10 @@ const { getOperationLogStatus } = await import(
   `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
 );
 
-test('operation logs distinguish pending and missing outcomes from failures', () => {
-  assert.deepEqual(getOperationLogStatus(2), { status: 'warning', text: '结果待确认' });
+test('operation logs only label explicit success and failure', () => {
   assert.deepEqual(getOperationLogStatus(1), { status: 'success', text: '成功' });
   assert.deepEqual(getOperationLogStatus(0), { status: 'error', text: '失败' });
-  assert.deepEqual(getOperationLogStatus(undefined), { status: 'default', text: '未知' });
+  for (const invalid of [2, undefined, null]) {
+    assert.deepEqual(getOperationLogStatus(invalid), { status: 'default', text: '-' });
+  }
 });

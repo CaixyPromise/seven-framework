@@ -52,3 +52,18 @@ type RuntimeLogFacade interface {
 type OperationLogger interface {
 	Wrap(spec OperationLogSpec, handler app.HandlerFunc) app.HandlerFunc
 }
+
+type mutationAuditKey struct{}
+
+// WithMutationAudit binds the current operation to its business transaction.
+func WithMutationAudit(ctx context.Context, appendAudit func(context.Context) error) context.Context {
+	return context.WithValue(ctx, mutationAuditKey{}, appendAudit)
+}
+
+// AppendMutationAudit runs only for audited requests. Its error rolls back the mutation.
+func AppendMutationAudit(ctx context.Context) error {
+	if appendAudit, ok := ctx.Value(mutationAuditKey{}).(func(context.Context) error); ok {
+		return appendAudit(ctx)
+	}
+	return nil
+}

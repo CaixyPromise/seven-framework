@@ -67,8 +67,9 @@ func verifyAccounts(t *testing.T, api, origin, identity, driver, dsn string) {
 		"username": "smokemember", "nickname": "Member", "password": memberPassword, "userGender": 2,
 	}
 	admin.verifyAuditUnavailable(create)
-	admin.verifyPendingAudit("Aa1!" + rand.Text()[:12])
-	admin.audited("/user/create", create, 0, nil)
+	admin.verifyAuditRollback(create)
+	admin.verifyAuditedCreation(create)
+	admin.verifyAuditRecovery()
 	t.Log("second user created without email")
 
 	member := session{t: t, api: api, origin: origin, device: rand.Text()}
@@ -90,7 +91,7 @@ func verifyAccounts(t *testing.T, api, origin, identity, driver, dsn string) {
 		t.Fatal("member session changed during permission checks")
 	}
 	t.Log("role list denied, granted and revoked in the same member session")
-	t.Log("user and permission audits finalized once before response, sensitive values excluded")
+	t.Log("user and permission audits appended once before response, sensitive values excluded")
 }
 
 func (s session) identity(username string) string {

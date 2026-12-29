@@ -4,7 +4,7 @@ import React from 'react';
 import { Modal, Descriptions, Tag, Typography } from 'antd';
 import { useQuery } from '@tanstack/react-query';
 import { getOperationLogById } from '@/api/operationLogController';
-import { getOperationLogStatus, OPERATION_LOG_PENDING } from '@/lib/operationLogStatus';
+import { getOperationLogStatus } from '@/lib/operationLogStatus';
 
 const { Text } = Typography;
 
@@ -136,9 +136,7 @@ export const OperationLogDetailModal: React.FC<OperationLogDetailModalProps> = (
           </Descriptions.Item>
 
           <Descriptions.Item label="执行时间">
-            {log.status === OPERATION_LOG_PENDING ? '-' : (
-              <Tag color={getDurationColor(duration)}>{duration}ms</Tag>
-            )}
+            <Tag color={getDurationColor(duration)}>{duration}ms</Tag>
           </Descriptions.Item>
 
           <Descriptions.Item label="状态">

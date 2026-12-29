@@ -142,7 +142,7 @@ export default function OperationLogPage() {
       ? [
           {
             key: 'clean',
-            label: '清理日志',
+            label: '清理普通日志',
             icon: <ClearOutlined />,
             danger: true,
           },
@@ -691,7 +691,6 @@ export default function OperationLogPage() {
         visible={cleanVisible}
         onCancel={() => setCleanVisible(false)}
         onSuccess={handleCleanSuccess}
-        operationTypeOptions={operationTypeOptions}
       />
     </>
   );

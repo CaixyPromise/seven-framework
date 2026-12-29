@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -469,29 +470,24 @@ func (s *Service) SaveLogAsync(ctx context.Context, entry adminfacade.OperationL
 	s.oplogWriter.Enqueue(ctx, mapOperationEntry(entry))
 }
 
+func (s *Service) CheckAuditStorage(ctx context.Context) error {
+	if s.oplogRepo == nil {
+		return apperrors.ServiceUnavailable("操作日志不可用")
+	}
+	return s.oplogRepo.CheckAuditStorage(ctx)
+}
+
+// SaveLog appends a final audit in the caller's transaction, when present.
 func (s *Service) SaveLog(ctx context.Context, entry adminfacade.OperationLogEntry) error {
 	if s.oplogRepo == nil {
 		return apperrors.ServiceUnavailable("操作日志不可用")
 	}
-	_, err := s.oplogRepo.InsertOperationLog(ctx, ptr(mapOperationEntry(entry)))
-	return err
-}
-
-// BeginAudit commits the attempt independently of the business transaction.
-func (s *Service) BeginAudit(ctx context.Context, entry adminfacade.OperationLogEntry) (int64, error) {
-	if s.oplogRepo == nil {
-		return 0, apperrors.ServiceUnavailable("操作日志不可用")
-	}
 	item := mapOperationEntry(entry)
-	item.Status = domain.OperationPending
-	return s.oplogRepo.InsertOperationLog(ctx, &item)
-}
-
-func (s *Service) FinishAudit(ctx context.Context, id int64, entry adminfacade.OperationLogEntry) error {
-	if s.oplogRepo == nil {
-		return apperrors.ServiceUnavailable("操作日志不可用")
+	item.AuditKey = entry.AuditKey
+	if item.AuditKey == "" {
+		item.AuditKey = rand.Text()
 	}
-	return s.oplogRepo.FinishOperationLog(ctx, id, ptr(mapOperationEntry(entry)))
+	return s.oplogRepo.InsertOperationLog(ctx, &item)
 }
 
 func (s *Service) GetOperationLogs(ctx context.Context, request adminfacade.OperationLogQueryRequest) (*adminfacade.PageResult[adminfacade.OperationLogVO], error) {
@@ -543,6 +539,9 @@ func (s *Service) GetOperationLogByID(ctx context.Context, id int64) (*adminfaca
 func (s *Service) CleanExpiredLogs(ctx context.Context, days int) (int64, error) {
 	if s.oplogRepo == nil {
 		return 0, apperrors.Operation("操作日志能力未配置")
+	}
+	if days < 1 || days > 36500 {
+		return 0, apperrors.Params("请填写有效的保留天数")
 	}
 	return s.oplogRepo.DeleteOperationLogsBeforeDays(ctx, days)
 }
@@ -1017,9 +1016,6 @@ func sessionActivity(item ssofacade.SessionRecord) time.Time {
 }
 
 func mapStatusText(status int) string {
-	if status == domain.OperationPending {
-		return "结果待确认"
-	}
 	if status == 1 {
 		return "成功"
 	}
@@ -1066,8 +1062,4 @@ func sanitizePositiveUserIDs(ids []int64) []int64 {
 		result = append(result, id)
 	}
 	return result
-}
-
-func ptr[T any](value T) *T {
-	return &value
 }

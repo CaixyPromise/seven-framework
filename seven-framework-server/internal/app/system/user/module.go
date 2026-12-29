@@ -267,6 +267,7 @@ func (m *Module) wrapOperation(spec adminfacade.OperationLogSpec, handler app.Ha
 	if m == nil || m.oplog == nil {
 		return handler
 	}
+	spec.MutationAudit = true
 	return m.oplog.Wrap(spec, handler)
 }
 

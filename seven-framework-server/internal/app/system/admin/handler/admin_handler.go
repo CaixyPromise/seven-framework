@@ -250,7 +250,15 @@ func (c *Handler) GetOperationLogByID(ctx context.Context, reqCtx *app.RequestCo
 }
 
 func (c *Handler) CleanExpiredLogs(ctx context.Context, reqCtx *app.RequestContext) {
-	days := int(parseQueryInt64WithDefault(reqCtx, "days", 30))
+	days := 30
+	if reqCtx.QueryArgs().Has("days") {
+		n, err := strconv.Atoi(reqCtx.Query("days"))
+		if err != nil {
+			response.Error(reqCtx, apperrors.Params("请填写有效的保留天数"))
+			return
+		}
+		days = n
+	}
 	count, err := c.operation.CleanExpiredLogs(ctx, days)
 	if err != nil {
 		response.Error(reqCtx, err)

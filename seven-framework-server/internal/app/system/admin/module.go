@@ -17,6 +17,7 @@ import (
 	bootstrapruntime "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/bootstrap/runtime"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/response"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/tasks"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/core"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/securitycontext"
 	"github.com/cloudwego/hertz/pkg/app"
@@ -96,6 +97,14 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, Faca
 		domain.NewService(),
 	)
 	operationLogger := admininfra.NewOperationLogger(service, deps.Config.Logging.Request)
+	if deps.Infra.Tasks != nil {
+		retry, err := tasks.Register(deps.Infra.Tasks, "admin.audit.append", service.SaveLog)
+		if err != nil {
+			_ = writer.Shutdown(context.Background())
+			return nil, Facades{}, err
+		}
+		operationLogger.BindAuditRetry(retry.Enqueue)
+	}
 	handler := adminhandler.NewHandler(service, service, service, service, deps.Infra.Docker)
 	handler.BindAuthorization(refs.Auth)
 

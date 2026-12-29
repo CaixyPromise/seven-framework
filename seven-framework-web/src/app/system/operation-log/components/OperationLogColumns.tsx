@@ -4,7 +4,7 @@ import React from 'react';
 import { Button, Tag, Space, Tooltip } from 'antd';
 import { EyeOutlined } from '@ant-design/icons';
 import type { ProColumns } from '@ant-design/pro-components';
-import { getOperationLogStatus, OPERATION_LOG_PENDING } from '@/lib/operationLogStatus';
+import { getOperationLogStatus } from '@/lib/operationLogStatus';
 
 interface OperationLogColumnsProps {
   handleViewDetail: (record: API.OperationLogVO) => void;
@@ -165,7 +165,6 @@ export const OperationLogColumns = ({
     width: 100,
     search: false,
     render: (_, record) => {
-      if (record.status === OPERATION_LOG_PENDING) return '-';
       const duration = Number(record.executionTime ?? 0);
       const getDurationColor = (ms: number) => {
         if (ms < 100) return 'green';
@@ -184,7 +183,7 @@ export const OperationLogColumns = ({
     title: '状态',
     dataIndex: 'status',
     key: 'status',
-    width: 120,
+    width: 80,
     search: false,
     render: (_, record) => {
       const { status, text } = getOperationLogStatus(record.status);

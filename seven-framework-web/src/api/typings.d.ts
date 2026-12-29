@@ -1399,8 +1399,8 @@ declare namespace API {
     operationTime?: string;
     /** 执行时间（毫秒） */
     executionTime?: number;
-    /** 操作状态：0失败 1成功 2结果待确认 */
-    status?: number;
+    /** 操作结果（0 失败，1 成功） */
+    status?: 0 | 1;
     /** 错误消息 */
     errorMsg?: string;
     /** 创建时间 */
