@@ -47,6 +47,15 @@ func (a *auditRecorder) SaveLog(ctx context.Context, e adminfacade.OperationLogE
 	return nil
 }
 
+func TestRejectInvalidOperationLogBeforeInsert(t *testing.T) {
+	repo := &Repository{}
+	for _, entry := range []domain.OperationLog{{Status: 2}, {Status: -1}, {Status: 1, IsDeleted: 1}} {
+		if err := repo.InsertOperationLog(t.Context(), &entry); err == nil || err.Error() != "invalid operation log" {
+			t.Fatalf("status=%d deleted=%d: expected validation error, got %v", entry.Status, entry.IsDeleted, err)
+		}
+	}
+}
+
 func TestAuditAppendsOnlyFinalOutcome(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		sink := &auditRecorder{t: t, writeErr: fail}

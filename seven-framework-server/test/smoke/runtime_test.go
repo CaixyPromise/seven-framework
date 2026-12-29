@@ -63,6 +63,15 @@ func TestSmoke(t *testing.T) {
 			db, dsn := database(t, dir, driver)
 			_, err = db.Exec("CREATE DATABASE seven_smoke")
 			check(t, err)
+			if driver == "mysql" {
+				// Exercise real bootstrap without SUPER, TRIGGER or global grants.
+				_, err = db.Exec("CREATE USER 'smokeapp'@'localhost'")
+				check(t, err)
+				_, err = db.Exec(`GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX,
+					REFERENCES, CREATE TEMPORARY TABLES, CREATE ROUTINE, ALTER ROUTINE, EXECUTE
+					ON seven_smoke.* TO 'smokeapp'@'localhost'`)
+				check(t, err)
+			}
 			cache := miniredis.RunT(t)
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
 			check(t, err)
@@ -137,7 +146,11 @@ func database(t *testing.T, dir, driver string) (*sql.DB, func(string) string) {
 		run(t, isolated(dir, "mysqld", append(args, "--initialize-insecure")...))
 		start(t, isolated(dir, "mysqld", args...), "unix", socket)
 		dsn = func(name string) string {
-			return "root@unix(" + socket + ")/" + name + "?parseTime=true&multiStatements=true&loc=Local"
+			user := "root"
+			if name == "seven_smoke" {
+				user = "smokeapp"
+			}
+			return user + "@unix(" + socket + ")/" + name + "?parseTime=true&multiStatements=true&loc=Local"
 		}
 		db, err = sql.Open("mysql", dsn("mysql"))
 	} else {

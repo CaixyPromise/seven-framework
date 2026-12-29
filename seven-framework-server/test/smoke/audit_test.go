@@ -122,16 +122,10 @@ func (s session) verifyAuditedCreation(create fields) {
 	}
 	// A repeated client trace is not an audit key. Both requests must survive.
 	s.expect("/user/create", create, apperrors.CodeParamsError, headers)
-	for _, test := range []struct{ query, reason string }{
-		{"UPDATE sys_operation_log SET status=0 WHERE traceId=? AND status=1", "Operation logs cannot be updated"},
-		{"DELETE FROM sys_operation_log WHERE traceId=?", "Audit records cannot be deleted"},
-		{"INSERT INTO sys_operation_log (operationType, traceId, status, isAudit) VALUES ('OTHER', ?, 2, FALSE)", "Invalid operation log"},
-		{`INSERT INTO sys_operation_log (operationType, status, isAudit, auditKey)
-		 SELECT operationType, status, isAudit, auditKey FROM sys_operation_log WHERE traceId=? AND status=1`, "uk_operation_log_audit_key"},
-	} {
-		if _, err := s.audit.ExecContext(s.t.Context(), s.audit.Rebind(test.query), trace); err == nil || !strings.Contains(err.Error(), test.reason) {
-			s.t.Fatalf("expected %q, got %v", test.reason, err)
-		}
+	const duplicate = `INSERT INTO sys_operation_log (operationType, status, isAudit, auditKey)
+        SELECT operationType, status, isAudit, auditKey FROM sys_operation_log WHERE traceId=? AND status=1`
+	if _, err := s.audit.ExecContext(s.t.Context(), s.audit.Rebind(duplicate), trace); err == nil || !strings.Contains(err.Error(), "uk_operation_log_audit_key") {
+		s.t.Fatalf("expected duplicate audit key rejection, got %v", err)
 	}
 	ordinary := xcontext.NewTraceID()
 	s.expect("/user/list/page", fields{}, 0, map[string]string{xcontext.TraceIDHeader: ordinary})
@@ -153,7 +147,7 @@ func (s session) verifyAuditedCreation(create fields) {
 	if total != 2 || keys != 2 || outcomes != 2 {
 		s.t.Fatal("expected one success and one failure with distinct audit keys after cleanup")
 	}
-	s.t.Log("audit update, deletion, invalid status and duplicate key rejected; ordinary cleanup verified")
+	s.t.Log("duplicate audit key rejected; cleanup removed ordinary logs and preserved both audit outcomes")
 }
 
 // The cleanup handler already has an outcome. A failed audit insert must

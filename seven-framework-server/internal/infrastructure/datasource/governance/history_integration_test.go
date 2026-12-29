@@ -431,6 +431,15 @@ VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
 
 func assertFinalDatabaseContracts(t *testing.T, ctx context.Context, db queryRower, dialect string) {
 	t.Helper()
+	schema := "DATABASE()"
+	if normalizeDialect(dialect) == "postgres" {
+		schema = "current_schema()"
+	}
+	var triggers int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.triggers
+		WHERE event_object_table = 'sys_operation_log' AND trigger_schema = `+schema).Scan(&triggers); err != nil || triggers != 0 {
+		t.Fatalf("unexpected operation log triggers: count=%d err=%v", triggers, err)
+	}
 	var foreignKeys int
 	var textIDs int
 	var err error
