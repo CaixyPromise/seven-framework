@@ -35,13 +35,13 @@ func TestNotificationScopeIDUsesDeploymentIdentityNotOrganization(t *testing.T) 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := notificationScopeID(tc.cfg)
+			got, err := tc.cfg.Platform.OutboxScope()
 			if err != nil || got != tc.want {
-				t.Fatalf("notificationScopeID() = %q, %v; want %q", got, err, tc.want)
+				t.Fatalf("OutboxScope() = %q, %v; want %q", got, err, tc.want)
 			}
 		})
 	}
-	if _, err := notificationScopeID(config.Config{Platform: config.PlatformConfig{Mode: config.PlatformModeNode}}); err == nil {
+	if _, err := (config.PlatformConfig{Mode: config.PlatformModeNode}).OutboxScope(); err == nil {
 		t.Fatal("node scope unexpectedly accepted an empty node code")
 	}
 }

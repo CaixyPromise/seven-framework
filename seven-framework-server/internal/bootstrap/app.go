@@ -94,7 +94,7 @@ func NewWithOptions(options Options) (*App, error) {
 	}
 
 	registry := NewRegistry()
-	infraDeps, err := bootstrapbuild.Infra(cfg, log)
+	infraDeps, err := bootstrapbuild.Infra(cfg, log, idGen)
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +150,10 @@ func NewWithOptions(options Options) (*App, error) {
 		Infra:    infraDeps,
 		Security: securityDeps,
 	})
+	// Only installed modules can register handlers. An unused queue never polls or takes a lock.
+	if err == nil && infraDeps.Tasks.HasHandlers() {
+		err = infraDeps.Jobs.Register(infraDeps.Tasks)
+	}
 	if err != nil {
 		cleanupInfra()
 		return nil, err

@@ -11,16 +11,23 @@ import (
 	emailinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/email"
 	jobregistry "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/registry"
 	jobscheduler "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/scheduler"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/tasks"
 	limiterinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/limiter"
 	lockinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/lock"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/messaging/outbox"
 	rabbitmqinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/messaging/rabbitmq"
 	obsinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/observability"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/protocol/http"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xid"
 	"go.uber.org/zap"
 )
 
-func Infra(cfg config.Config, log *zap.Logger) (bootstrapruntime.InfraDeps, error) {
+func Infra(cfg config.Config, log *zap.Logger, ids *xid.Generator) (bootstrapruntime.InfraDeps, error) {
+	scope, err := cfg.Platform.OutboxScope()
+	if err != nil {
+		return bootstrapruntime.InfraDeps{}, err
+	}
 	provider, err := datasource.NewProvider(cfg.Datasource, log)
 	if err != nil {
 		return bootstrapruntime.InfraDeps{}, fmt.Errorf("build datasource provider: %w", err)
@@ -80,6 +87,7 @@ func Infra(cfg config.Config, log *zap.Logger) (bootstrapruntime.InfraDeps, erro
 		Locker:     lockService,
 		Limiter:    limiterService,
 		Jobs:       scheduler,
+		Tasks:      tasks.New(outbox.NewStore(provider.SQLX()), scope, ids, log),
 		RabbitMQ:   rabbitClient,
 		Email:      emailSender,
 		Obs:        obsManager,

@@ -336,3 +336,24 @@ func outboxRows() *sqlmock.Rows {
 		"retryCount", "nextRetryAt", "errorMsg", "leaseOwner", "leaseToken", "leaseUntil", "createTime", "updateTime",
 	})
 }
+
+func TestTaskClaimRequiresListedAttemptAndStrictLocalScope(t *testing.T) {
+	store, mock, closeDB := newMockStore(t)
+	defer closeDB()
+	mock.ExpectQuery(`(?s)FROM sys_outbox_event\s+WHERE eventOwner=\? AND scopeId=\? AND eventType IN \(\?\)`).
+		WithArgs(1024, 1024, "task", "local", "item.refresh", sqlmock.AnyArg(), sqlmock.AnyArg(), 10).
+		WillReturnRows(outboxRows())
+	if _, err := store.ListReadyExactScope(t.Context(), "task", "local", []string{"item.refresh"}, 1024, 10); err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectExec(`(?s)WHERE id=\? AND eventOwner=\? AND scopeId=\? AND retryCount=\? AND eventType=\?`).
+		WithArgs("consumer", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), int64(9), "task", "local", 2, "item.refresh", sqlmock.AnyArg(), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	lease, claimed, err := store.ClaimAttemptForScope(t.Context(), "task", "local", "item.refresh", 9, "consumer", 2)
+	if err != nil || claimed || lease != nil {
+		t.Fatalf("stale claim: %v %v %v", lease, claimed, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

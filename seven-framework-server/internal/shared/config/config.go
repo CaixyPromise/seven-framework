@@ -2644,6 +2644,24 @@ func (c DatasourceBootstrapConfig) ManualEnabled() bool {
 	return c.Enabled && (c.Mode == BootstrapModeManual || c.Mode == BootstrapModeBoth)
 }
 
+// OutboxScope isolates deployment work, independently of business organizations.
+func (c PlatformConfig) OutboxScope() (string, error) {
+	switch c.Mode {
+	case "", PlatformModeLocal:
+		return "local", nil
+	case PlatformModeHub:
+		return "hub", nil
+	case PlatformModeNode:
+		nodeCode := strings.TrimSpace(c.Node.Code)
+		if nodeCode == "" {
+			return "", fmt.Errorf("node scope requires configured node code")
+		}
+		return "node:" + nodeCode, nil
+	default:
+		return "", fmt.Errorf("outbox scope does not support platform mode %q", c.Mode)
+	}
+}
+
 func (c PlatformConfig) Capabilities() PlatformCapabilities {
 	return PlatformCapabilities{
 		ControlPlane:      c.Mode == PlatformModeHub,

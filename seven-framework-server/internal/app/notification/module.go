@@ -66,7 +66,7 @@ func Install(deps bootstrapruntime.ModuleDeps, options ...Dependencies) (*Module
 	if dependencies.Audiences == nil {
 		return nil, nil, fmt.Errorf("notification module requires notification audience facade")
 	}
-	scopeID, err := notificationScopeID(deps.Config)
+	scopeID, err := deps.Config.Platform.OutboxScope()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -187,23 +187,6 @@ func (d externalTargetDigestAdapter) Digest(ctx context.Context, keyRef, scopeID
 	_, _ = mac.Write([]byte("\x00"))
 	_, _ = mac.Write([]byte(strings.TrimSpace(subject)))
 	return hex.EncodeToString(mac.Sum(nil)), key.KID, nil
-}
-
-func notificationScopeID(cfg config.Config) (string, error) {
-	switch cfg.Platform.Mode {
-	case "", config.PlatformModeLocal:
-		return "local", nil
-	case config.PlatformModeHub:
-		return "hub", nil
-	case config.PlatformModeNode:
-		nodeCode := strings.TrimSpace(cfg.Platform.Node.Code)
-		if nodeCode == "" {
-			return "", fmt.Errorf("notification node scope requires configured node code")
-		}
-		return "node:" + nodeCode, nil
-	default:
-		return "", fmt.Errorf("notification scope does not support platform mode %q", cfg.Platform.Mode)
-	}
 }
 
 // notificationOutboundPolicyRegistry translates deployment configuration into

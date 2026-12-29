@@ -182,7 +182,7 @@ func (s *Store) ListReadyForScope(ctx context.Context, eventOwner, scopeID strin
 // outbox consumers retain their unmodified payload contract; this method
 // never scans an oversized body into Go memory.
 func (s *Store) ListReadyForScopePayloadBounded(ctx context.Context, eventOwner, scopeID string, eventTypes []string, maxPayloadBytes, limit int) ([]Event, error) {
-	return s.listReadyPayloadBounded(ctx, eventOwner, scopeID, eventTypes, false, maxPayloadBytes, limit)
+	return s.listReadyPayloadBounded(ctx, eventOwner, scopeID, eventTypes, false, false, maxPayloadBytes, limit)
 }
 
 // FindReady returns one exact owner/type/event-id tuple only when it is
@@ -250,7 +250,7 @@ func (s *Store) ListUnknownReadyForScope(ctx context.Context, eventOwner, scopeI
 // types are terminally handled from their metadata alone, so returning a body
 // would only widen the attack surface.
 func (s *Store) ListUnknownReadyForScopePayloadBounded(ctx context.Context, eventOwner, scopeID string, knownEventTypes []string, maxPayloadBytes, limit int) ([]Event, error) {
-	return s.listReadyPayloadBounded(ctx, eventOwner, scopeID, knownEventTypes, true, maxPayloadBytes, limit)
+	return s.listReadyPayloadBounded(ctx, eventOwner, scopeID, knownEventTypes, true, false, maxPayloadBytes, limit)
 }
 
 func (s *Store) listReady(ctx context.Context, eventOwner, scopeID string, eventTypes []string, inverse bool, limit int) ([]Event, error) {
@@ -302,12 +302,21 @@ ORDER BY createTime ASC LIMIT ?`
 	return result, nil
 }
 
+// ListReadyExactScope filters before LIMIT and never treats legacy NULL scopes
+// as local. This matches ClaimForScope for owners without historical events.
+func (s *Store) ListReadyExactScope(ctx context.Context, owner, scope string, types []string, maxBytes, limit int) ([]Event, error) {
+	if strings.TrimSpace(scope) == "" {
+		return nil, errors.New("outbox listing requires a scope")
+	}
+	return s.listReadyPayloadBounded(ctx, owner, scope, types, false, true, maxBytes, limit)
+}
+
 // listReadyPayloadBounded keeps the regular list/claim ordering but projects
 // a bounded payload. The CASE expression is evaluated by MySQL/PostgreSQL
 // before the driver scans the value, so an oversized hostile row is not copied
 // into an Event. inverse rows intentionally project no body at all: their
 // type is already unsupported and dead-lettering must not inspect content.
-func (s *Store) listReadyPayloadBounded(ctx context.Context, eventOwner, scopeID string, eventTypes []string, inverse bool, maxPayloadBytes, limit int) ([]Event, error) {
+func (s *Store) listReadyPayloadBounded(ctx context.Context, eventOwner, scopeID string, eventTypes []string, inverse, exactScope bool, maxPayloadBytes, limit int) ([]Event, error) {
 	if s == nil || s.db == nil {
 		return nil, fmt.Errorf("outbox store is not configured")
 	}
@@ -332,6 +341,9 @@ func (s *Store) listReadyPayloadBounded(ctx context.Context, eventOwner, scopeID
 		typePredicate = "eventType NOT IN (" + placeholders + ")"
 	}
 	scopePredicate, scopeArgs := scopedOutboxPredicate(scopeID)
+	if exactScope {
+		scopePredicate, scopeArgs = " AND scopeId=?", []any{strings.TrimSpace(scopeID)}
+	}
 	columns := boundedEventColumns(inverse)
 	query := `SELECT ` + columns + ` FROM sys_outbox_event
 WHERE eventOwner=?` + scopePredicate + ` AND ` + typePredicate + ` AND (
@@ -389,17 +401,23 @@ func scopedOutboxPredicate(scopeID string) (string, []any) {
 // Claim atomically claims one owner/type-scoped event and issues a fresh
 // fencing token. A lease-expired PROCESSING row is eligible for reclaim.
 func (s *Store) Claim(ctx context.Context, eventOwner, eventType string, id int64, worker string) (*Lease, bool, error) {
-	return s.claim(ctx, eventOwner, "", eventType, id, worker, false)
+	return s.claim(ctx, eventOwner, "", eventType, id, worker, false, nil)
 }
 
 // ClaimForScope is the strict-scope variant of Claim. Unlike the legacy local
 // listing compatibility path, it never treats NULL as local: a caller that
 // names a scope can only claim a row bearing that exact non-empty scope.
 func (s *Store) ClaimForScope(ctx context.Context, eventOwner, scopeID, eventType string, id int64, worker string) (*Lease, bool, error) {
-	return s.claim(ctx, eventOwner, scopeID, eventType, id, worker, true)
+	return s.claim(ctx, eventOwner, scopeID, eventType, id, worker, true, nil)
 }
 
-func (s *Store) claim(ctx context.Context, eventOwner, scopeID, eventType string, id int64, worker string, exactScope bool) (*Lease, bool, error) {
+// ClaimAttemptForScope rejects a stale listing if another consumer already
+// scheduled a newer attempt, even when that attempt has since become due.
+func (s *Store) ClaimAttemptForScope(ctx context.Context, owner, scope, typ string, id int64, worker string, retryCount int) (*Lease, bool, error) {
+	return s.claim(ctx, owner, scope, typ, id, worker, true, &retryCount)
+}
+
+func (s *Store) claim(ctx context.Context, eventOwner, scopeID, eventType string, id int64, worker string, exactScope bool, retryCount *int) (*Lease, bool, error) {
 	if s == nil || s.db == nil {
 		return nil, false, fmt.Errorf("outbox store is not configured")
 	}
@@ -417,6 +435,10 @@ func (s *Store) claim(ctx context.Context, eventOwner, scopeID, eventType string
 	if exactScope {
 		scopePredicate = " AND scopeId=?"
 		scopeArgs = []any{scope}
+	}
+	if retryCount != nil {
+		scopePredicate += " AND retryCount=?"
+		scopeArgs = append(scopeArgs, *retryCount)
 	}
 	exec := dbstore.SQLXExecutor(ctx, s.db)
 	result, err := exec.ExecContext(ctx, exec.Rebind(s.sql(`UPDATE sys_outbox_event

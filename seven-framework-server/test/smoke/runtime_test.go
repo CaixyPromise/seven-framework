@@ -98,6 +98,7 @@ func TestSmoke(t *testing.T) {
 			verifyAccounts(t, "http://"+addr+"/api", origin, identity)
 			verifyOAuthStorage(t, driver, dsn("seven_smoke"))
 			verifyMailStorage(t, driver, dsn("seven_smoke"))
+			verifyBusinessTasks(t, driver, dsn("seven_smoke"))
 			t.Log(string(run(t, isolated(dir, server, "verify", "--config-dir", dir+"/configs"))))
 		})
 	}

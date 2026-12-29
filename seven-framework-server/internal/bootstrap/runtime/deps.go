@@ -6,6 +6,7 @@ import (
 	dockerinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/docker"
 	emailinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/email"
 	jobscheduler "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/scheduler"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/job/tasks"
 	limiterinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/limiter"
 	lockinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/lock"
 	rabbitmqinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/messaging/rabbitmq"
@@ -51,6 +52,7 @@ type InfraDeps struct {
 	Locker     lockinfra.Service
 	Limiter    limiterinfra.Limiter
 	Jobs       jobscheduler.Scheduler
+	Tasks      *tasks.Queue
 	RabbitMQ   *rabbitmqinfra.Client
 	Email      emailinfra.Sender
 	Docker     dockerinfra.Service

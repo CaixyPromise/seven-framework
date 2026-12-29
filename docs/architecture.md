@@ -24,6 +24,38 @@ The test suite contains import-boundary checks. A directory rename or provider i
 
 The bootstrap layer assembles modules and adapters. Shared infrastructure provides database access, caching, RabbitMQ, observability, security primitives, and HTTP protocol support. Optional infrastructure is activated by configuration; disabled features must not silently become partially active.
 
+### 业务异步任务
+
+使用 `internal/infrastructure/job/tasks`。在模块安装时注册一次处理函数，将返回的 `Enqueue` 方法传给需要提交任务的用例。下面用刷新索引举例，`service.RefreshIndex` 由业务模块实现。
+
+```go
+type RefreshIndex struct {
+    OrganizationID int64 `json:"organizationId"`
+    ItemID         int64 `json:"itemId"`
+}
+
+// 模块安装时注册，处理函数签名为 func(context.Context, RefreshIndex) error。
+refresh, err := tasks.Register(deps.Infra.Tasks, "catalog.refresh.v1", service.RefreshIndex)
+if err != nil {
+    return err
+}
+
+// 业务事务中提交，返回错误时让整笔事务回滚。
+return deps.Infra.Transactor.WithinTransaction(ctx, func(tx context.Context) error {
+    if err := saveItem(tx, item); err != nil {
+        return err
+    }
+    _, err := refresh.Enqueue(tx, RefreshIndex{OrganizationID: orgID, ItemID: item.ID})
+    return err
+})
+```
+
+- 任务跟随传入的事务提交或回滚。省略事务时立即写入 Outbox。任务名最长 64 个字符，以小写字母开头，可包含小写字母、数字、点、下划线和连字符。修改不兼容的参数时使用新名称，让旧处理函数先排空已有任务。
+- 任务数据以 JSON 明文保存，含追踪信息最多 16 KiB。只传必要的业务编号，执行时重新校验组织、归属和业务状态。密码、验证码、令牌和文件内容请勿入队。
+- 原有进程每秒扫描一次到期任务，每批最多 20 条、并发 4 个。没有注册任务时不启动轮询。关闭 `scheduler.enabled` 时仍能提交，需有同一部署范围内的实例开启调度并注册同名任务才能消费。
+- 处理函数需响应 `ctx` 取消，单次上限为 30 秒或本轮调度剩余时间中的较短者。成功返回 `nil`。普通错误和 panic 最多重试 3 次，依次等待约 5 秒、30 秒和 2 分钟。确定无法恢复时返回 `tasks.Permanent(err)`。最终失败保留为 `DEAD`，按任务编号查 `business_task` 日志。
+- 进程中断后，其他实例可在 Outbox 租约过期后重新领取，默认租期 10 分钟。外部操作可能已完成，处理函数应使用 `tasks.ID(ctx)` 或业务唯一键防止重复生效。每次主动提交都会获得新编号。
+
 ## Database identity and relationship contract
 
 Persisted internal entity IDs use signed `BIGINT` columns populated by the
