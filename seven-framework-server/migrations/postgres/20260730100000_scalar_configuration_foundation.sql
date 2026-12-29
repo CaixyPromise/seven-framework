@@ -117,27 +117,11 @@ ALTER TABLE sys_dict_item
 UPDATE sys_dict_type SET exposure = 'INTERNAL', sensitivity = 'NORMAL', "schemaVersion" = 1, version = 1;
 UPDATE sys_dict_type SET exposure = 'PUBLIC' WHERE "dictCode" = 'gender';
 
--- Legacy upgrade schemas store extJson as TEXT while the clean-install baseline
--- stores it as JSON. Cast both representations through TEXT before parsing so
--- malformed historical TEXT rows are skipped just like MySQL JSON_VALID rows.
--- +goose StatementBegin
-CREATE OR REPLACE FUNCTION pg_temp.dc23_try_jsonb(value TEXT)
-RETURNS JSONB
-LANGUAGE plpgsql
-IMMUTABLE
-AS $$
-BEGIN
-  RETURN value::jsonb;
-EXCEPTION WHEN others THEN
-  RETURN NULL;
-END;
-$$;
--- +goose StatementEnd
-
+-- Keep the cast inside CASE so invalid dictionary values never reach it.
 WITH parsed AS (
-  SELECT id, pg_temp.dc23_try_jsonb("extJson"::text) AS payload
+  SELECT id, CASE WHEN pg_input_is_valid("extJson"::text, 'jsonb')
+                  THEN "extJson"::text::jsonb END AS payload
   FROM sys_dict_item
-  WHERE "extJson" IS NOT NULL AND BTRIM("extJson"::text) <> ''
 )
 UPDATE sys_dict_item AS item
 SET "colorToken" = CASE WHEN parsed.payload->>'color' IN ('gray','blue','pink','green','orange','red','purple') THEN parsed.payload->>'color' END,

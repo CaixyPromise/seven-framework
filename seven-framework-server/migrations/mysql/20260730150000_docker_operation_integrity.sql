@@ -96,9 +96,6 @@ WHERE expectedIntegrityVersion IS NULL;
 ALTER TABLE docker_operation_event_orphan_audit
   MODIFY COLUMN expectedIntegrityVersion BIGINT NOT NULL COMMENT 'Exact version; 0 means unknown legacy audit';
 
--- The existing fk_docker_operation_event_operation is intentionally retained
--- until MySQL and PostgreSQL concurrency/restart/recovery evidence passes.
-
 -- +goose Down
 
 -- DG3 integrity enforcement is forward-only. Removing the audit trail, lock

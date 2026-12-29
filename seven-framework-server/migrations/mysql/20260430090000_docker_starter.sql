@@ -73,8 +73,7 @@ CREATE TABLE IF NOT EXISTS docker_operation_event (
   occurredAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发生时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_docker_operation_event_sequence (operationId, sequence),
-  KEY idx_docker_operation_event_operation (operationId, occurredAt),
-  CONSTRAINT fk_docker_operation_event_operation FOREIGN KEY (operationId) REFERENCES docker_operation(id) ON DELETE CASCADE
+  KEY idx_docker_operation_event_operation (operationId, occurredAt)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Docker异步操作事件';
 
 INSERT INTO sys_permission (id, code, name, resourceType, method, path, status, description, createTime, updateTime, isDeleted)

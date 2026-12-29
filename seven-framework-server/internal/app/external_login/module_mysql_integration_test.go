@@ -56,17 +56,14 @@ func TestMySQLExternalIdentityExactSubjectMigrationRollback(t *testing.T) {
 
 	t.Run("ordinary down and re-up", func(t *testing.T) {
 		assertTask7MigrationVersion(t, ctx, db, task7ExactIdentityMigrationVersion)
-		assertTask7RollbackPreflightExists(t, ctx, db, true)
 		if err := goose.DownContext(ctx, db, migrationsDir); err != nil {
 			t.Fatalf("ordinary down: %v", err)
 		}
 		assertTask7MigrationVersion(t, ctx, db, 20260712120000)
-		assertTask7RollbackPreflightExists(t, ctx, db, false)
 		if err := goose.UpToContext(ctx, db, migrationsDir, task7ExactIdentityMigrationVersion); err != nil {
 			t.Fatalf("ordinary re-up: %v", err)
 		}
 		assertTask7MigrationVersion(t, ctx, db, task7ExactIdentityMigrationVersion)
-		assertTask7RollbackPreflightExists(t, ctx, db, true)
 	})
 
 	for i, subject := range []string{"Alice", "alice"} {
@@ -88,7 +85,6 @@ func TestMySQLExternalIdentityExactSubjectMigrationRollback(t *testing.T) {
 			t.Fatalf("down error is not actionable: %v", err)
 		}
 		assertTask7MigrationVersion(t, ctx, db, task7ExactIdentityMigrationVersion)
-		assertTask7RollbackPreflightExists(t, ctx, db, true)
 		if got := showCreateTable(t, ctx, db, "sysExternalUserIdentity"); got != beforeIdentitySchema {
 			t.Fatal("identity schema changed after rejected down")
 		}
@@ -108,27 +104,14 @@ func TestMySQLExternalIdentityExactSubjectMigrationRollback(t *testing.T) {
 			t.Fatalf("down after conflict resolution: %v", err)
 		}
 		assertTask7MigrationVersion(t, ctx, db, 20260712120000)
-		assertTask7RollbackPreflightExists(t, ctx, db, false)
 		if err := goose.UpToContext(ctx, db, migrationsDir, task7ExactIdentityMigrationVersion); err != nil {
 			t.Fatalf("re-up after conflict resolution: %v", err)
 		}
 		assertTask7MigrationVersion(t, ctx, db, task7ExactIdentityMigrationVersion)
-		assertTask7RollbackPreflightExists(t, ctx, db, true)
 		if got := task7RollbackProbeRows(t, ctx, db, providerCode); got != "Alice:92001" {
 			t.Fatalf("resolved identity was not preserved across down/re-up: %q", got)
 		}
 	})
-}
-
-func assertTask7RollbackPreflightExists(t *testing.T, ctx context.Context, db *sql.DB, want bool) {
-	t.Helper()
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA = DATABASE() AND ROUTINE_TYPE = 'PROCEDURE' AND ROUTINE_NAME = 'task7ExactIdentityRollbackPreflight'`).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if got := count == 1; got != want {
-		t.Fatalf("rollback preflight exists=%t want=%t", got, want)
-	}
 }
 
 func assertTask7MigrationVersion(t *testing.T, ctx context.Context, db *sql.DB, want int64) {

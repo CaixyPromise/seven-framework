@@ -1,4 +1,15 @@
 -- +goose Up
+-- A second row aborts the scalar query before the role table is altered.
+SELECT (SELECT 1 UNION ALL SELECT 0 WHERE (
+  SELECT COUNT(*) FROM sys_role WHERE code = 'SUPER_ADMIN' AND isDeleted = 0
+) <> 1) AS RBAC_ROOT_INVALID_COUNT;
+
+SELECT (SELECT 1 UNION ALL SELECT 0 WHERE EXISTS (
+  SELECT 1 FROM sys_post_role spr
+  JOIN sys_role sr ON sr.id = spr.roleId
+  WHERE sr.code = 'SUPER_ADMIN' AND sr.isDeleted = 0
+)) AS RBAC_ROOT_POST_RELATION_EXISTS;
+
 ALTER TABLE sys_role
   ADD COLUMN systemKey VARCHAR(64) NULL COMMENT '稳定系统角色标识' AFTER code,
   ADD UNIQUE KEY uk_sys_role_system_key (systemKey);
@@ -7,23 +18,6 @@ UPDATE sys_role
 SET systemKey = 'AUTHORIZATION_ROOT',
     updateTime = NOW()
 WHERE code = 'SUPER_ADMIN' AND isDeleted = 0;
-
-CREATE TEMPORARY TABLE authorization_root_migration_guard (
-  rootCount INT NOT NULL,
-  rootPostRelationCount INT NOT NULL,
-  CONSTRAINT RBAC_ROOT_INVALID_COUNT CHECK (rootCount = 1),
-  CONSTRAINT RBAC_ROOT_POST_RELATION_EXISTS CHECK (rootPostRelationCount = 0)
-);
-
-INSERT INTO authorization_root_migration_guard (rootCount, rootPostRelationCount)
-SELECT
-  (SELECT COUNT(1) FROM sys_role WHERE systemKey = 'AUTHORIZATION_ROOT' AND isDeleted = 0),
-  (SELECT COUNT(1)
-   FROM sys_post_role spr
-   JOIN sys_role sr ON sr.id = spr.roleId
-   WHERE sr.systemKey = 'AUTHORIZATION_ROOT');
-
-DROP TEMPORARY TABLE authorization_root_migration_guard;
 
 CREATE TABLE sys_security_bootstrap (
   bootstrapKey VARCHAR(64) NOT NULL COMMENT '初始化记录键',

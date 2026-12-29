@@ -14,10 +14,8 @@ func TestFederatedHubNodeMigrationContract(t *testing.T) {
 	}
 	normalized := strings.Join(strings.Fields(string(payload)), " ")
 	patterns := []string{
-		`DROP PROCEDURE IF EXISTS task7FederatedIdentityPreflight.*CREATE PROCEDURE task7FederatedIdentityPreflight`,
-		`SIGNAL SQLSTATE '45000'.*unsafe legacy OIDC issuer`,
-		`SIGNAL SQLSTATE '45000'.*duplicate legacy OIDC issuer and subject`,
-		`CALL task7FederatedIdentityPreflight\(\)`,
+		`NOT REGEXP_LIKE\(TRIM\(p.issuer\)`,
+		`GROUP BY TRIM\(p.issuer\), i.externalSubject HAVING COUNT\(\*\) > 1`,
 		`information_schema.COLUMNS`,
 		`ALTER TABLE sysExternalUserIdentity ADD COLUMN externalIssuer VARCHAR\(512\) NULL`,
 		`UPDATE sysExternalUserIdentity i JOIN sysExternalLoginProvider p`,
@@ -66,9 +64,10 @@ func TestFederatedHubNodeMigrationContract(t *testing.T) {
 	if strings.Contains(normalized, "UNIQUE KEY uk_sysFederatedNode_hubIssuer") {
 		t.Fatal("hubIssuer must not be unique")
 	}
-	preflight := strings.Index(normalized, "CALL task7FederatedIdentityPreflight()")
+	issuerCheck := strings.Index(normalized, "unsafe legacy OIDC issuer")
+	duplicateCheck := strings.Index(normalized, "duplicate legacy OIDC issuer and subject")
 	firstTargetDDL := strings.Index(normalized, "ALTER TABLE sysExternalUserIdentity ADD COLUMN externalIssuer")
-	if preflight < 0 || firstTargetDDL < 0 || preflight > firstTargetDDL {
+	if issuerCheck < 0 || duplicateCheck < 0 || issuerCheck > firstTargetDDL || duplicateCheck > firstTargetDDL {
 		t.Fatal("legacy identity preflight must run before the first target-table DDL")
 	}
 	externalBase, err := os.ReadFile("../../../../migrations/mysql/20260621100000_external_oauth_consumer_v1.sql")

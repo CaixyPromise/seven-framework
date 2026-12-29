@@ -44,6 +44,10 @@ func TestPostgresScalarFoundationAgainstCleanInstallBaseline(t *testing.T) {
 	if err := db.PingContext(ctx); err != nil {
 		t.Fatalf("ping PostgreSQL baseline test database: %v", err)
 	}
+	var connected string
+	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&connected); err != nil || connected != databaseName {
+		t.Fatalf("expected isolated database %q, got %q: %v", databaseName, connected, err)
+	}
 	var publicTableCount int
 	if err := db.QueryRowContext(ctx, `
 		SELECT COUNT(*)
@@ -77,10 +81,26 @@ func TestPostgresScalarFoundationAgainstCleanInstallBaseline(t *testing.T) {
 	if err := goose.DownContext(ctx, db, scalarDir); err != nil {
 		t.Fatalf("down scalar foundation after clean-install baseline: %v", err)
 	}
+	// Older TEXT columns can contain malformed data. Keep the existing tokens
+	// for those rows and still migrate a valid JSON value from the same batch.
+	if _, err := db.ExecContext(ctx, `
+		ALTER TABLE sys_dict_item ALTER COLUMN "extJson" TYPE text USING "extJson"::text;
+		UPDATE sys_dict_item SET "extJson" = '{broken' WHERE id = 1;
+		UPDATE sys_dict_item SET "colorToken" = NULL, "iconToken" = NULL WHERE id = 2;
+	`); err != nil {
+		t.Fatalf("seed dictionary JSON cases: %v", err)
+	}
 	if err := goose.UpContext(ctx, db, scalarDir); err != nil {
 		t.Fatalf("re-up scalar foundation after clean-install baseline: %v", err)
 	}
 	assertPostgresDictionaryPresentation(t, ctx, db)
+	var preserved bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT "colorToken" = 'gray' AND "iconToken" = 'unknown' AND "extJson" = '{broken'
+		FROM sys_dict_item WHERE id = 1
+	`).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("malformed dictionary row changed: preserved=%t, err=%v", preserved, err)
+	}
 }
 
 func migrationFixtureDir(t *testing.T, source string) string {

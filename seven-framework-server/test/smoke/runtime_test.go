@@ -61,17 +61,13 @@ func TestSmoke(t *testing.T) {
 			check(t, err)
 			t.Cleanup(func() { check(t, os.RemoveAll(dir)) })
 			db, dsn := database(t, dir, driver)
-			_, err = db.Exec("CREATE DATABASE seven_smoke")
-			check(t, err)
 			if driver == "mysql" {
-				// Exercise real bootstrap without SUPER, TRIGGER or global grants.
 				_, err = db.Exec("CREATE USER 'smokeapp'@'localhost'")
-				check(t, err)
-				_, err = db.Exec(`GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX,
-					REFERENCES, CREATE TEMPORARY TABLES, CREATE ROUTINE, ALTER ROUTINE, EXECUTE
-					ON seven_smoke.* TO 'smokeapp'@'localhost'`)
-				check(t, err)
+			} else {
+				_, err = db.Exec("CREATE ROLE smokeapp LOGIN")
 			}
+			check(t, err)
+			createDatabase(t, db, dir, driver, "seven_smoke")
 			cache := miniredis.RunT(t)
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
 			check(t, err)
@@ -118,8 +114,7 @@ func verifyMigrations(t *testing.T, db *sql.DB, dir, root, bin, driver string, d
 	check(t, err)
 	for _, mode := range []string{"clean", "upgrade", "forward-recovery"} {
 		t.Log("migration", mode)
-		_, err = db.Exec("CREATE DATABASE " + plan.DatabaseName)
-		check(t, err)
+		createDatabase(t, db, dir, driver, plan.DatabaseName)
 		cmd := isolated(dir, bin+"/history", "-test.run=^TestDG1MigrationHistory$", "-test.timeout=5m", "-test.v")
 		cmd.Dir = root + "/internal/infrastructure/datasource/governance"
 		prefix := "DATASOURCE_" + strings.ToUpper(driver)
@@ -134,6 +129,31 @@ func verifyMigrations(t *testing.T, db *sql.DB, dir, root, bin, driver string, d
 	}
 }
 
+// Only the fixture administrator provisions databases. All migrations, the
+// server and the business probes connect as the restricted application role.
+func createDatabase(t *testing.T, admin *sql.DB, dir, driver, name string) {
+	t.Helper()
+	_, err := admin.Exec("CREATE DATABASE " + name)
+	check(t, err)
+	if driver == "mysql" {
+		_, err = admin.Exec("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, ALTER, INDEX ON `" +
+			strings.ReplaceAll(name, "_", `\_`) + "`.* TO 'smokeapp'@'localhost'")
+		check(t, err)
+		return
+	}
+	_, err = admin.Exec("REVOKE TEMPORARY ON DATABASE " + name + " FROM PUBLIC")
+	check(t, err)
+	db, err := sql.Open("pgx", postgresDSN(dir, name, "smoke"))
+	check(t, err)
+	defer db.Close()
+	_, err = db.Exec("GRANT USAGE, CREATE ON SCHEMA public TO smokeapp")
+	check(t, err)
+}
+
+func postgresDSN(dir, name, user string) string {
+	return "host=" + dir + " port=5432 user=" + user + " dbname=" + name + " sslmode=disable"
+}
+
 // Every database listens exclusively on a socket inside the private directory.
 func database(t *testing.T, dir, driver string) (*sql.DB, func(string) string) {
 	var dsn func(string) string
@@ -146,21 +166,15 @@ func database(t *testing.T, dir, driver string) (*sql.DB, func(string) string) {
 		run(t, isolated(dir, "mysqld", append(args, "--initialize-insecure")...))
 		start(t, isolated(dir, "mysqld", args...), "unix", socket)
 		dsn = func(name string) string {
-			user := "root"
-			if name == "seven_smoke" {
-				user = "smokeapp"
-			}
-			return user + "@unix(" + socket + ")/" + name + "?parseTime=true&multiStatements=true&loc=Local"
+			return "smokeapp@unix(" + socket + ")/" + name + "?parseTime=true&multiStatements=true&loc=Local"
 		}
-		db, err = sql.Open("mysql", dsn("mysql"))
+		db, err = sql.Open("mysql", "root@unix("+socket+")/mysql")
 	} else {
 		run(t, isolated(dir, "initdb", "-D", dir+"/data", "-U", "smoke", "-A", "trust", "--no-locale", "-E", "UTF8"))
 		start(t, isolated(dir, "postgres", "-D", dir+"/data", "-k", dir, "-p", "5432",
 			"-c", "listen_addresses=", "-c", "unix_socket_permissions=0700"), "unix", dir+"/.s.PGSQL.5432")
-		dsn = func(name string) string {
-			return "host=" + dir + " port=5432 user=smoke dbname=" + name + " sslmode=disable"
-		}
-		db, err = sql.Open("pgx", dsn("postgres"))
+		dsn = func(name string) string { return postgresDSN(dir, name, "smokeapp") }
+		db, err = sql.Open("pgx", postgresDSN(dir, "postgres", "smoke"))
 	}
 	check(t, err)
 	t.Cleanup(func() { db.Close() })

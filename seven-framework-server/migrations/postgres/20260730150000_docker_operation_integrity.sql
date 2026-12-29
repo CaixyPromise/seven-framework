@@ -85,9 +85,6 @@ WHERE "expectedIntegrityVersion" IS NULL;
 ALTER TABLE docker_operation_event_orphan_audit
   ALTER COLUMN "expectedIntegrityVersion" SET NOT NULL;
 
--- The existing fk_docker_operation_event_operation is intentionally retained
--- until MySQL and PostgreSQL concurrency/restart/recovery evidence passes.
-
 -- +goose Down
 
 -- DG3 integrity enforcement is forward-only. Removing the audit trail, lock

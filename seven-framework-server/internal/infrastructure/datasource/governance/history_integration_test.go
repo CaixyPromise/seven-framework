@@ -28,8 +28,8 @@ const (
 
 func TestDG1MigrationHistory(t *testing.T) {
 	mode := strings.ToLower(strings.TrimSpace(os.Getenv(dg1AcceptanceModeEnv)))
-	if mode != "clean" && mode != "upgrade" && mode != "forward-recovery" && mode != "dg3-foreign-key-present" {
-		t.Skip("set DG1_DATABASE_GOVERNANCE_ACCEPTANCE=clean|upgrade|forward-recovery|dg3-foreign-key-present for the exact isolated database")
+	if mode != "clean" && mode != "upgrade" && mode != "forward-recovery" && mode != "dg3-pre-contract" {
+		t.Skip("set DG1_DATABASE_GOVERNANCE_ACCEPTANCE=clean|upgrade|forward-recovery|dg3-pre-contract for the exact isolated database")
 	}
 
 	configDir := os.Getenv("DG1_DATABASE_GOVERNANCE_CONFIG_DIR")
@@ -83,7 +83,7 @@ func TestDG1MigrationHistory(t *testing.T) {
 			t.Fatalf("apply %s clean baseline: %v", plan.Dialect, err)
 		}
 	}
-	if mode == "dg3-foreign-key-present" {
+	if mode == "dg3-pre-contract" {
 		if err := goose.UpToContext(ctx, provider.DB(), migrationsDir, dg3IntegrityBeforeContract); err != nil {
 			t.Fatalf("apply %s DG3 pre-contract version %d: %v", plan.Dialect, dg3IntegrityBeforeContract, err)
 		}
@@ -435,10 +435,14 @@ func assertFinalDatabaseContracts(t *testing.T, ctx context.Context, db queryRow
 	if normalizeDialect(dialect) == "postgres" {
 		schema = "current_schema()"
 	}
-	var triggers int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.triggers
-		WHERE event_object_table = 'sys_operation_log' AND trigger_schema = `+schema).Scan(&triggers); err != nil || triggers != 0 {
-		t.Fatalf("unexpected operation log triggers: count=%d err=%v", triggers, err)
+	var triggers, routines int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = `+schema+`),
+		(SELECT COUNT(*) FROM information_schema.routines WHERE routine_schema = `+schema+`)`).Scan(&triggers, &routines); err != nil {
+		t.Fatal(err)
+	}
+	if triggers != 0 || routines != 0 {
+		t.Fatalf("unexpected migration objects: triggers=%d routines=%d", triggers, routines)
 	}
 	var foreignKeys int
 	var textIDs int

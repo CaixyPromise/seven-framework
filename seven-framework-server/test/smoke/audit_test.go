@@ -13,18 +13,22 @@ import (
 
 func smokeAuditDB(t *testing.T, driver, dsn string) store.SQLX {
 	t.Helper()
-	nameQuery := "SELECT DATABASE()"
+	probe := "SELECT DATABASE(), CURRENT_USER() = 'smokeapp@localhost'"
 	if driver == "postgres" {
-		driver, nameQuery = "pgx", "SELECT current_database()"
+		driver = "pgx"
+		probe = `SELECT current_database(), current_user = 'smokeapp'
+			AND NOT has_database_privilege(current_user, current_database(), 'TEMP')`
 	}
 	db, err := sqlx.Open(driver, dsn)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	var name string
-	check(t, db.GetContext(t.Context(), &name, nameQuery))
-	if name != "seven_smoke" {
-		t.Fatal("audit fault injection requires the disposable smoke database")
+	var restricted bool
+	check(t, db.QueryRowContext(t.Context(), probe).Scan(&name, &restricted))
+	if name != "seven_smoke" || !restricted {
+		t.Fatal("audit fault injection requires the restricted role on the disposable smoke database")
 	}
+	t.Log("restricted application role verified on seven_smoke")
 	return store.MustNewPostgresRenderer([]string{
 		"userAccount", "userId", "userAgent", "traceId", "requestUrl", "requestParams", "responseResult", "errorMsg",
 		"operationType", "isAudit", "auditKey", "eventType",

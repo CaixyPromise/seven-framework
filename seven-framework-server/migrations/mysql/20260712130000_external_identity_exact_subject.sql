@@ -62,31 +62,20 @@ PREPARE task7ExactStatement FROM @task7ExactSQL;
 EXECUTE task7ExactStatement;
 DEALLOCATE PREPARE task7ExactStatement;
 
-DROP PROCEDURE IF EXISTS task7ExactIdentityRollbackPreflight;
--- +goose StatementBegin
-CREATE PROCEDURE task7ExactIdentityRollbackPreflight()
-BEGIN
-  IF EXISTS(
+-- +goose Down
+-- A second row aborts rollback before either table changes.
+SELECT (SELECT 1 UNION ALL SELECT 0 WHERE EXISTS (
     SELECT 1
     FROM sysExternalUserIdentity
     GROUP BY providerCode, externalSubject, isDeleted
     HAVING COUNT(*) > 1
-  ) OR EXISTS(
+) OR EXISTS (
     SELECT 1
     FROM sysExternalUserIdentity
     WHERE externalIssuerDigest IS NOT NULL
     GROUP BY externalIssuerDigest, externalSubject, isDeleted
     HAVING COUNT(*) > 1
-  ) THEN
-    SIGNAL SQLSTATE '45000'
-      SET MESSAGE_TEXT = 'Task 7 rollback blocked: resolve case-insensitive external identity conflicts before retry';
-  END IF;
-END;
--- +goose StatementEnd
-
--- +goose Down
-CALL task7ExactIdentityRollbackPreflight();
-DROP PROCEDURE IF EXISTS task7ExactIdentityRollbackPreflight;
+)) AS `resolve case-insensitive external identity conflicts before retry`;
 
 ALTER TABLE sysExternalOAuthLoginState DROP COLUMN providerConfigDigest;
 ALTER TABLE sysExternalUserIdentity DROP INDEX uk_sysExternalUserIdentity_issuer_subject_deleted;

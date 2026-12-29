@@ -3,25 +3,16 @@
 -- one-time content has a separate, audited diagnostic path; short-lived
 -- secrets are never stored in the normal delivery payload or rendered fields.
 
-DROP PROCEDURE IF EXISTS ensureNotificationDeliveryDiagnosticColumns;
--- +goose StatementBegin
-CREATE PROCEDURE ensureNotificationDeliveryDiagnosticColumns()
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_schema = DATABASE()
-          AND table_name = 'sysNotificationDelivery'
-          AND column_name = 'contentTier'
-    ) THEN
-        ALTER TABLE sysNotificationDelivery
-            ADD COLUMN contentTier VARCHAR(32) NOT NULL DEFAULT 'SENSITIVE'
-            COMMENT '内容敏感级别：PUBLIC、SENSITIVE或SECRET_EPHEMERAL'
-            AFTER renderedMarkdown;
-    END IF;
-END
--- +goose StatementEnd
-CALL ensureNotificationDeliveryDiagnosticColumns();
-DROP PROCEDURE ensureNotificationDeliveryDiagnosticColumns;
+SET @notificationDDL = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'sysNotificationDelivery'
+              AND column_name = 'contentTier'),
+    'SELECT 1',
+    'ALTER TABLE sysNotificationDelivery ADD COLUMN contentTier VARCHAR(32) NOT NULL DEFAULT ''SENSITIVE'' COMMENT ''内容敏感级别：PUBLIC、SENSITIVE或SECRET_EPHEMERAL'' AFTER renderedMarkdown'
+);
+PREPARE stmt FROM @notificationDDL;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 CREATE TABLE IF NOT EXISTS sysNotificationDeliveryEphemeralContent (
     id BIGINT NOT NULL PRIMARY KEY COMMENT '内部主键',

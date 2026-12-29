@@ -100,7 +100,7 @@ The Web project is private package metadata and is not published to npm. Officia
 - Go 1.26.0 or newer for source builds. Use a current security patch for deployment.
 - Node.js 20.19 or newer
 - pnpm 10
-- MySQL 8 or PostgreSQL 18 for a fresh installation (the PostgreSQL baseline sets `transaction_timeout`)
+- MySQL 8 or PostgreSQL 18 with an empty database and [migration permissions](docs/migration.md#initialize-and-inspect)
 - Redis and RabbitMQ only when the corresponding optional features are enabled
 
 The public example configuration is intentionally safe-off. Setup, login, Redis, RabbitMQ, file processing, external providers, Docker administration, and federation capabilities become available only when their required configuration and dependencies are present.

@@ -66,18 +66,12 @@ func TestScalarFoundationMigrationsSkipMalformedLegacyDictionaryJSON(t *testing.
 		t.Fatal("MySQL scalar migration must skip malformed legacy extJson")
 	}
 	postgresSQL := string(postgresPayload)
-	for _, required := range []string{
-		"pg_temp.dc23_try_jsonb",
-		`pg_temp.dc23_try_jsonb("extJson"::text)`,
-		`BTRIM("extJson"::text)`,
-		"EXCEPTION WHEN others THEN",
-		"parsed.payload IS NOT NULL",
-		"-- +goose StatementBegin",
-		"-- +goose StatementEnd",
-	} {
-		if !strings.Contains(postgresSQL, required) {
-			t.Fatalf("PostgreSQL scalar migration lacks safe legacy JSON handling %q", required)
-		}
+	if !strings.Contains(postgresSQL, `pg_input_is_valid("extJson"::text, 'jsonb')`) ||
+		!strings.Contains(postgresSQL, "parsed.payload IS NOT NULL") {
+		t.Fatal("PostgreSQL scalar migration must skip malformed dictionary JSON")
+	}
+	if strings.Contains(postgresSQL, "pg_temp.") {
+		t.Fatal("PostgreSQL scalar migration must not create temporary functions")
 	}
 }
 

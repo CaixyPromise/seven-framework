@@ -1,9 +1,6 @@
 -- +goose Up
-DROP PROCEDURE IF EXISTS task7FederatedIdentityPreflight;
--- +goose StatementBegin
-CREATE PROCEDURE task7FederatedIdentityPreflight()
-BEGIN
-  IF EXISTS (
+-- A second row fails the scalar query before MySQL can commit any DDL.
+SELECT (SELECT 1 UNION ALL SELECT 0 WHERE EXISTS (
     SELECT 1
     FROM sysExternalUserIdentity i
     JOIN sysExternalLoginProvider p ON p.providerCode = i.providerCode AND p.isDeleted = 0
@@ -12,23 +9,16 @@ BEGIN
         p.issuer IS NULL OR TRIM(p.issuer) = '' OR OCTET_LENGTH(TRIM(p.issuer)) > 512
         OR NOT REGEXP_LIKE(TRIM(p.issuer), '^https?://[^/?#@[:space:]]+(/[^?#[:space:]]*)?$', 'c')
       )
-  ) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Task 7 unsafe legacy OIDC issuer; repair provider issuer before retry';
-  END IF;
-  IF EXISTS (
+)) AS `unsafe legacy OIDC issuer`;
+
+SELECT (SELECT 1 UNION ALL SELECT 0 WHERE EXISTS (
     SELECT 1
     FROM sysExternalUserIdentity i
     JOIN sysExternalLoginProvider p ON p.providerCode = i.providerCode AND p.isDeleted = 0
     WHERE i.isDeleted = 0 AND p.protocolType = 'OIDC'
     GROUP BY TRIM(p.issuer), i.externalSubject
     HAVING COUNT(*) > 1
-  ) THEN
-    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Task 7 duplicate legacy OIDC issuer and subject; resolve identities before retry';
-  END IF;
-END;
--- +goose StatementEnd
-CALL task7FederatedIdentityPreflight();
-DROP PROCEDURE IF EXISTS task7FederatedIdentityPreflight;
+)) AS `duplicate legacy OIDC issuer and subject`;
 
 SET @task7SQL = IF(
   EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'sysExternalUserIdentity' AND COLUMN_NAME = 'externalIssuer'),
@@ -126,7 +116,6 @@ WHERE isDeleted = 0 AND connectionVersion IS NOT NULL AND connectionVersion <> '
 ON DUPLICATE KEY UPDATE updatedAt = sysFederatedNodeConnectionCommand.updatedAt;
 
 -- +goose Down
-DROP PROCEDURE IF EXISTS task7FederatedIdentityPreflight;
 DROP TABLE IF EXISTS sysFederatedNodeConnectionCommand;
 DROP TABLE IF EXISTS sysFederatedNode;
 DROP TABLE IF EXISTS sysExternalManagedProviderCommand;

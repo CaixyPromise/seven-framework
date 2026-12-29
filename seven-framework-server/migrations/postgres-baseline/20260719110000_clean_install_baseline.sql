@@ -8,16 +8,8 @@
 -- Dumped from database version 18.0 (Homebrew)
 -- Dumped by pg_dump version 18.0 (Homebrew)
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+SET LOCAL client_encoding = 'UTF8';
+SET LOCAL standard_conforming_strings = on;
 
 -- Register the historical PostgreSQL upgrade chain represented by this
 -- snapshot. Goose creates this table before executing the migration, and the
@@ -47,16 +39,6 @@ VALUES
     (20260619090000, true, CURRENT_TIMESTAMP),
     (20260718140000, true, CURRENT_TIMESTAMP),
     (20260718150000, true, CURRENT_TIMESTAMP);
-
---
--- Name: public; Type: SCHEMA; Schema: -; Owner: -
---
-
-
-
-SET default_tablespace = '';
-
-SET default_table_access_method = "heap";
 
 --
 -- Name: docker_compose_project; Type: TABLE; Schema: public; Owner: -
@@ -11067,14 +11049,6 @@ CREATE INDEX "idx_3096301_idx_sysSsoSession_user_status_deleted" ON "public"."sy
 --
 
 CREATE UNIQUE INDEX "idx_3096301_uk_sysSsoSession_sessionId_deleted" ON "public"."sysSsoSession" USING "btree" ("sessionId", "isDeleted");
-
-
---
--- Name: docker_operation_event fk_docker_operation_event_operation; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY "public"."docker_operation_event"
-    ADD CONSTRAINT "fk_docker_operation_event_operation" FOREIGN KEY ("operationId") REFERENCES "public"."docker_operation"("id") ON DELETE CASCADE;
 
 
 --

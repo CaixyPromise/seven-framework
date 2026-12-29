@@ -80,38 +80,28 @@ CREATE TABLE IF NOT EXISTS sysNotificationSceneSnapshot (
     KEY idxNotificationSceneSnapshotScope (scopeId, createTime)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='通知场景接受时快照';
 
--- MySQL releases differ on support for ADD COLUMN IF NOT EXISTS. Keep the
--- forward-only migration replayable after goose down/up without relying on
--- that newer syntax or deleting accepted snapshots.
-DROP PROCEDURE IF EXISTS ensureNotificationSceneDeliverySnapshotColumn;
--- +goose StatementBegin
-CREATE PROCEDURE ensureNotificationSceneDeliverySnapshotColumn()
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM information_schema.columns
-        WHERE table_schema = DATABASE()
-          AND table_name = 'sysNotificationDelivery'
-          AND column_name = 'sceneSnapshotId'
-    ) THEN
-        ALTER TABLE sysNotificationDelivery
-            ADD COLUMN sceneSnapshotId BIGINT NULL COMMENT '场景接受时快照主键' AFTER externalTargetId;
-    END IF;
+-- Check the column and index separately so a retry can finish either step.
+SET @notificationDDL = IF(
+    EXISTS (SELECT 1 FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = 'sysNotificationDelivery'
+              AND column_name = 'sceneSnapshotId'),
+    'SELECT 1',
+    'ALTER TABLE sysNotificationDelivery ADD COLUMN sceneSnapshotId BIGINT NULL COMMENT ''场景接受时快照主键'' AFTER externalTargetId'
+);
+PREPARE stmt FROM @notificationDDL;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
-    IF NOT EXISTS (
-        SELECT 1
-        FROM information_schema.statistics
-        WHERE table_schema = DATABASE()
-          AND table_name = 'sysNotificationDelivery'
-          AND index_name = 'idxNotificationDeliverySceneSnapshot'
-    ) THEN
-        ALTER TABLE sysNotificationDelivery
-            ADD KEY idxNotificationDeliverySceneSnapshot (sceneSnapshotId);
-    END IF;
-END
--- +goose StatementEnd
-CALL ensureNotificationSceneDeliverySnapshotColumn();
-DROP PROCEDURE ensureNotificationSceneDeliverySnapshotColumn;
+SET @notificationDDL = IF(
+    EXISTS (SELECT 1 FROM information_schema.statistics
+            WHERE table_schema = DATABASE() AND table_name = 'sysNotificationDelivery'
+              AND index_name = 'idxNotificationDeliverySceneSnapshot'),
+    'SELECT 1',
+    'ALTER TABLE sysNotificationDelivery ADD KEY idxNotificationDeliverySceneSnapshot (sceneSnapshotId)'
+);
+PREPARE stmt FROM @notificationDDL;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 -- +goose Down
 -- Forward-only: accepted scene snapshots and immutable revision history must

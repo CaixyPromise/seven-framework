@@ -20,6 +20,8 @@ func TestPostgresCleanInstallBaselineIsForwardOnlyAndSelfContained(t *testing.T)
 	for _, required := range []string{
 		"-- +goose Up",
 		"-- +goose Down",
+		"SET LOCAL client_encoding = 'UTF8'",
+		"SET LOCAL standard_conforming_strings = on",
 		`CREATE TABLE "public"."sys_role"`,
 		`"systemKey" character varying`,
 		`CREATE TABLE "public"."sys_dict_type"`,
@@ -47,6 +49,8 @@ func TestPostgresCleanInstallBaselineIsForwardOnlyAndSelfContained(t *testing.T)
 		"\\unrestrict",
 		"COPY ",
 		"set_config('search_path'",
+		"transaction_timeout",
+		"FOREIGN KEY",
 	} {
 		if strings.Contains(sql, forbidden) {
 			t.Fatalf("PostgreSQL clean-install baseline contains forbidden token %q", forbidden)

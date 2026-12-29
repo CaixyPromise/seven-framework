@@ -34,7 +34,7 @@ var (
 	dg0AlterRenamePattern           = regexp.MustCompile(`(?i)\bALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?` + dg0SourceTable + `\s+RENAME\s+TO\s+` + dg0QualifiedTable)
 	dg0RenameTablePattern           = regexp.MustCompile(`(?i)(?:\bRENAME\s+TABLE|,)\s*` + dg0SourceTable + `\s+TO\s+` + dg0QualifiedTable)
 	dg0ForeignKeyDeclarationPattern = regexp.MustCompile(`(?im)\bFOREIGN\s+KEY\s*\(`)
-	dg0ForeignKeyReferencePattern   = regexp.MustCompile(`(?im)\bREFERENCES\s+(?:(?:["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?)\.)?["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?\s*\(`)
+	dg0ForeignKeyReferencePattern   = regexp.MustCompile(`(?i)\bREFERENCES\s+` + dg0SourceTable)
 	dg0TextIDColumnPattern          = regexp.MustCompile(`(?im)["\x60]?([A-Za-z_][A-Za-z0-9_]*(?:_id|id)|id)["\x60]?\s+(?:TINYTEXT|MEDIUMTEXT|LONGTEXT|TEXT)\b`)
 	dg0ColumnRenamePattern          = regexp.MustCompile(`(?im)\b(?:(?:ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:(?:["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?)\.)?["\x60]?[A-Za-z_][A-Za-z0-9_]*["\x60]?\s+)?RENAME\s+COLUMN\b)`)
 	dg0BlockCommentPattern          = regexp.MustCompile(`(?s)/\*.*?\*/`)
@@ -235,7 +235,7 @@ func dg0FutureMigrationViolations(root string) ([]string, error) {
 				violations = append(violations, fmt.Sprintf("%s creates or renames physical table %q without a registry entry", filepath.ToSlash(relative), table))
 			}
 		}
-		if dg0NewForeignKeyDeclaration(stripped) {
+		if dg0NewForeignKeyDeclaration(ddlTokens.ReplaceAllString(string(content), " ")) {
 			violations = append(violations, fmt.Sprintf("%s declares FOREIGN KEY or REFERENCES; relationship integrity must be owned by application logic", filepath.ToSlash(relative)))
 		}
 		for _, column := range dg0TextIDColumns(stripped) {

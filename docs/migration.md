@@ -15,6 +15,13 @@ clean-install baseline and existing migrations unchanged.
 
 ## Initialize and inspect
 
+Create an empty database first. Use a dedicated account for that database.
+
+- MySQL 8 requires only `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `DROP`, `ALTER` and `INDEX` on the target database.
+- PostgreSQL 18 requires `CONNECT` on the database and `USAGE` and `CREATE` on the `public` schema. Use the same role for subsequent migrations so it owns the objects it changes.
+
+The smoke tests use these permissions for both the migration history and the application. They run with PostgreSQL temporary objects disabled and without MySQL routine, trigger, foreign key or temporary table privileges.
+
 Configure exactly one datasource and run:
 
 ```bash
