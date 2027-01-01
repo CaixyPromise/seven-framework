@@ -1,8 +1,10 @@
 'use client';
 
+import axios from 'axios';
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshAccessToken } from '@/api/request';
+import { isTransientReadError } from '@/lib/http/error-semantics';
 import {
   fetchCurrentUser,
   normalizeCurrentUser,
@@ -16,6 +18,15 @@ import { ssoLogout } from '@/api/ssoController';
 export const CURRENT_USER_QUERY_KEY = ['auth', 'currentUser'];
 export const AUTH_MENUS_QUERY_KEY = ['auth', 'menus'];
 
+// A dropped background /me response must not tear down the session that
+// owns SSE recovery. Bootstrap and explicit authentication errors still fail closed.
+function isTransientUserRead(error: unknown) {
+  if (axios.isAxiosError(error)) {
+    return !error.response || error.response.status === 429 || error.response.status >= 500;
+  }
+  return isTransientReadError(error);
+}
+
 export function useCurrentUser(enabled = true) {
   const setUser = useAuthStore((state) => state.setUser);
   const clearSession = useAuthStore((state) => state.clearSession);
@@ -24,7 +35,7 @@ export function useCurrentUser(enabled = true) {
 
   const query = useQuery({
     queryKey: CURRENT_USER_QUERY_KEY,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       try {
         const authState = useAuthStore.getState();
         if (!authState.accessToken) {
@@ -35,18 +46,23 @@ export function useCurrentUser(enabled = true) {
           await refreshAccessToken();
         }
 
-        const { data } = await fetchCurrentUser({ skipAuthRedirect: true });
+        const { data } = await fetchCurrentUser({ skipAuthRedirect: true, signal });
+        signal.throwIfAborted();
         const normalized = data ? normalizeCurrentUser(data) : null;
         setUser(normalized);
         return normalized;
       } catch (error) {
-        clearSession();
+        const { user, accessToken } = useAuthStore.getState();
+        if (!signal.aborted && !(user && accessToken && isTransientUserRead(error))) {
+          clearSession();
+        }
         throw error;
       }
     },
     enabled: shouldFetch,
     retry: 0,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15_000,
+    refetchOnWindowFocus: 'always',
   });
 
   useEffect(() => {

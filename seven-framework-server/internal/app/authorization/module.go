@@ -45,6 +45,7 @@ type Module struct {
 	tempCtrl     *authorizationhandler.TemporaryPermissionHandler
 	internalCtrl *authorizationhandler.InternalHandler
 	middleware   *authorizationruntime.Middleware
+	contextPath  string
 	oplog        adminfacade.OperationLogger
 }
 
@@ -53,6 +54,10 @@ func (m *Module) BindRoleGrantConfigScopes(port authorizationfacade.RoleGrantCon
 	if m != nil && m.service != nil {
 		m.service.BindRoleGrantConfigScopes(port)
 	}
+}
+
+func (m *Module) BindAuthorizationChanged(notify authorizationfacade.StageAuthorization) {
+	m.service.BindAuthorizationChanged(notify)
 }
 
 // BindCacheInvalidations connects authorization-owned mutations to the
@@ -91,6 +96,7 @@ func Install(deps bootstrapruntime.ModuleDeps, refs Dependencies) (*Module, auth
 		roleCtrl:     authorizationhandler.NewRoleHandler(service),
 		tempCtrl:     authorizationhandler.NewTemporaryPermissionHandler(service),
 		internalCtrl: authorizationhandler.NewInternalHandler(service),
+		contextPath:  strings.TrimRight(deps.Config.ContextPath(), "/"),
 		middleware:   authorizationruntime.NewMiddleware(deps.Config.Authorization, deps.Infra.CacheMgr, service, deps.Config.SSO.SessionCookie.Name, deps.Config.ContextPath()),
 	}
 	module.roleCtrl.BindAuthorization(service)
@@ -104,19 +110,38 @@ func (m *Module) Descriptor() core.ModuleDescriptor {
 	return core.ModuleDescriptor{Name: "authorization", Prefix: "/auth"}
 }
 
+// BindInternalGroup reserves a service route group during application assembly.
+func (m *Module) BindInternalGroup(name, token, signingSecret string) error {
+	if m == nil || m.middleware == nil {
+		return fmt.Errorf("authorization middleware is unavailable")
+	}
+	return m.middleware.BindInternalGroup(name, token, signingSecret)
+}
+
 func (m *Module) Middlewares() []app.HandlerFunc {
 	if m == nil || m.middleware == nil {
 		return nil
 	}
-	return []app.HandlerFunc{m.middleware.Handler()}
+	authenticate := m.middleware.Handler()
+	return []app.HandlerFunc{func(ctx context.Context, r *app.RequestContext) {
+		if r.IsGet() {
+			switch r.FullPath() {
+			case m.contextPath + authorizationfacade.CurrentUserPath:
+				ctx = authorizationapp.WithCurrentUserRead(ctx, false)
+			case m.contextPath + authorizationfacade.CurrentMenusPath:
+				ctx = authorizationapp.WithCurrentUserRead(ctx, true)
+			}
+		}
+		authenticate(ctx, r)
+	}}
 }
 
 func (m *Module) Mount(engine route.IRouter) {
 	if engine == nil || m == nil {
 		return
 	}
-	engine.GET("/auth/me", m.wrapAuth(m.authCtrl.GetCurrentUser))
-	engine.GET("/auth/menus", m.wrapAuth(m.authCtrl.GetCurrentUserMenus))
+	engine.GET(authorizationfacade.CurrentUserPath, m.wrapAuth(m.authCtrl.GetCurrentUser))
+	engine.GET(authorizationfacade.CurrentMenusPath, m.wrapAuth(m.authCtrl.GetCurrentUserMenus))
 	engine.GET("/auth/permissions", m.wrapAuth(m.authCtrl.GetUserPermissionsByModule))
 	engine.POST("/auth/step-up/challenge", m.wrapOperation(adminfacade.OperationLogSpec{
 		Operation:     adminfacade.OperationTypeOther,

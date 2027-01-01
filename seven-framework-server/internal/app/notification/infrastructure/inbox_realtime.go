@@ -29,13 +29,15 @@ const (
 // a best-effort transport: REST count/list/detail remain authoritative when it
 // is disabled or unavailable.
 type InboxRealtimeBus struct {
-	client  redisclient.UniversalClient
-	channel string
-	scopeID string
-	log     *zap.Logger
-	hub     *inboxRealtimeHub
-	ready   chan struct{}
-	readyMu sync.Once
+	client   redisclient.UniversalClient
+	channel  string
+	scopeID  string
+	log      *zap.Logger
+	hub      *inboxRealtimeHub
+	ready    chan struct{}
+	readyMu  sync.Once
+	delivery *authorizationDelivery
+	seen     map[string]time.Time
 }
 
 // NewInboxRealtimeBus builds the local fan-out hub and optional Redis Pub/Sub
@@ -47,6 +49,7 @@ func NewInboxRealtimeBus(client redisclient.UniversalClient, keyPrefix, scopeID 
 	}
 	return &InboxRealtimeBus{
 		client:  client,
+		seen:    make(map[string]time.Time),
 		channel: inboxRealtimeChannel(keyPrefix, scopeID),
 		scopeID: strings.TrimSpace(scopeID),
 		log:     log.Named("notification.inbox.realtime"),
@@ -62,6 +65,9 @@ func (b *InboxRealtimeBus) Start(ctx context.Context) {
 		return
 	}
 	go b.consume(ctx)
+	if b.delivery != nil {
+		go b.accelerate(ctx)
+	}
 }
 
 // PublishInboxChanged publishes the post-commit hint. It never accepts title,
@@ -93,13 +99,55 @@ func (b *InboxRealtimeBus) SubscribeInboxChanges(userID int64) (<-chan domain.In
 	return b.hub.Subscribe(userID)
 }
 
+func (b *InboxRealtimeBus) SubscribeAuthorizationChanges(userID int64) (<-chan struct{}, func()) {
+	if userID <= 0 {
+		return nil, func() {}
+	}
+	ch := make(chan struct{}, 1)
+	h := b.hub
+	h.mu.Lock()
+	if h.auth[userID] == nil {
+		h.auth[userID] = make(map[chan struct{}]struct{})
+	}
+	h.auth[userID][ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.auth[userID], ch)
+		if len(h.auth[userID]) == 0 {
+			delete(h.auth, userID)
+		}
+		h.mu.Unlock()
+	}
+}
+
+func (h *inboxRealtimeHub) authorizationChanged(ids []int64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		for ch := range h.auth[id] {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
 func (b *InboxRealtimeBus) consume(ctx context.Context) {
 	for {
 		if ctx == nil || ctx.Err() != nil {
 			return
 		}
-		pubsub := b.client.Subscribe(ctx, b.channel)
-		if _, err := pubsub.ReceiveTimeout(ctx, inboxRealtimePublishWait); err != nil {
+		pubsub := b.client.Subscribe(ctx, b.channel, b.channel+authTopic)
+		// Wait for both subscription acknowledgements before advertising readiness.
+		var err error
+		for range 2 {
+			if _, err = pubsub.ReceiveTimeout(ctx, inboxRealtimePublishWait); err != nil {
+				break
+			}
+		}
+		if err != nil {
 			_ = pubsub.Close()
 			b.log.Warn("notification_inbox_realtime_subscribe_failed", zap.Error(err))
 			if !waitInboxRealtimeRetry(ctx) {
@@ -107,18 +155,48 @@ func (b *InboxRealtimeBus) consume(ctx context.Context) {
 			}
 			continue
 		}
+		if err := b.catchUp(ctx); err != nil {
+			b.log.Warn("authorization_replay_failed", zap.Error(err))
+			_ = pubsub.Close()
+			if !waitInboxRealtimeRetry(ctx) {
+				return
+			}
+			continue
+		}
 		b.readyMu.Do(func() { close(b.ready) })
-		messages := pubsub.Channel(redisclient.WithChannelSize(inboxRealtimeChannelSize))
+		messages := pubsub.ChannelWithSubscriptions(redisclient.WithChannelSize(inboxRealtimeChannelSize))
 		reconnect := false
 		for !reconnect {
 			select {
 			case <-ctx.Done():
 				_ = pubsub.Close()
 				return
-			case message, ok := <-messages:
+			case frame, ok := <-messages:
 				if !ok {
 					reconnect = true
 					break
+				}
+				// go-redis can resubscribe on the same channel after a network failure.
+				if sub, ok := frame.(*redisclient.Subscription); ok && sub.Channel == b.channel+authTopic && sub.Kind == "subscribe" {
+					if err := b.catchUp(ctx); err != nil {
+						b.log.Warn("authorization_replay_failed", zap.Error(err))
+						reconnect = true
+					}
+					continue
+				}
+				message, ok := frame.(*redisclient.Message)
+				if !ok {
+					continue
+				}
+				if message.Channel == b.channel+authTopic {
+					var event authorizationEvent
+					if json.Unmarshal([]byte(message.Payload), &event) == nil {
+						b.accept(event)
+						if b.delivery != nil && event.valid() {
+							b.advance(time.Now())
+						}
+					}
+					continue
 				}
 				var intent domain.InboxChangedIntent
 				if err := json.Unmarshal([]byte(message.Payload), &intent); err != nil {
@@ -170,6 +248,7 @@ func inboxRealtimeChannel(keyPrefix, scopeID string) string {
 }
 
 type inboxRealtimeHub struct {
+	auth        map[int64]map[chan struct{}]struct{}
 	mu          sync.Mutex
 	subscribers map[int64]map[*inboxRealtimeSubscription]struct{}
 }
@@ -180,7 +259,7 @@ type inboxRealtimeSubscription struct {
 }
 
 func newInboxRealtimeHub() *inboxRealtimeHub {
-	return &inboxRealtimeHub{subscribers: make(map[int64]map[*inboxRealtimeSubscription]struct{})}
+	return &inboxRealtimeHub{auth: make(map[int64]map[chan struct{}]struct{}), subscribers: make(map[int64]map[*inboxRealtimeSubscription]struct{})}
 }
 
 func (h *inboxRealtimeHub) Subscribe(userID int64) (<-chan domain.InboxChangedIntent, func()) {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	authorizationfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/authorization/facade"
 	cachegovernancefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/cache_governance/facade"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/domain"
 	userfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/user/facade"
@@ -105,3 +106,37 @@ func (l *governedUserTestLease) Release()    { l.releaseCount++ }
 
 var _ cachegovernancefacade.CompletionCallbacks = (*governedUserTestTransactor)(nil)
 var _ cachegovernancefacade.InvalidationRegistrar = (*governedUserTestRegistrar)(nil)
+
+func TestAuthorizationHintOnlyAfterCommit(t *testing.T) {
+	for _, rollback := range []bool{false, true} {
+		tx := &governedUserTestTransactor{}
+		service := newTestService(&fakeRepository{}, nil)
+		service.transactor = tx
+		calls := 0
+		service.BindAuthorizationChanged(func(context.Context, authorizationfacade.RecipientPage) (func(), error) {
+			if tx.committed {
+				t.Fatal("staged after commit")
+			}
+			return func() {
+				if !tx.committed {
+					t.Fatal("authorization hint sent before commit")
+				}
+				calls++
+			}, nil
+		})
+		err := service.withAuthorizationInvalidationBoundary(context.Background(), func(ctx context.Context, fn func(context.Context) error) error {
+			return tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+				if err := fn(txCtx); err != nil {
+					return err
+				}
+				if rollback {
+					return errors.New("outer transaction failed")
+				}
+				return nil
+			})
+		}, authorizationfacade.Recipient(42), func(context.Context) error { return nil })
+		if rollback && (err == nil || calls != 0) || !rollback && (err != nil || calls != 1) {
+			t.Fatalf("rollback=%v hints=%d err=%v", rollback, calls, err)
+		}
+	}
+}

@@ -633,8 +633,8 @@ func (r *Repository) ReplaceUserPosts(ctx context.Context, userID int64, postIDs
 		clauses := make([]string, 0, end-start)
 		args := make([]any, 0, (end-start)*5)
 		for _, id := range ids[start:end] {
-			clauses = append(clauses, `(?, ?, ?, ?, ?, NOW(), NOW(), 0)`)
-			args = append(args, userID, id, relationPrimary(id, &primaryPostID), nullableInt64(operatorID), nullableInt64(operatorID))
+			clauses = append(clauses, `(?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`)
+			args = append(args, userID, id, r.boolValue(relationPrimary(id, &primaryPostID) == 1), nullableInt64(operatorID), nullableInt64(operatorID))
 		}
 		if err := r.exec(ctx, `INSERT INTO sys_user_position (userId, postId, isPrimary, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES `+strings.Join(clauses, ", "), args...); err != nil {
 			return err
@@ -751,7 +751,7 @@ func (r *Repository) CountUserOrgByOrgID(ctx context.Context, orgID int64) (int,
 }
 
 func (r *Repository) CreateDept(ctx context.Context, record domain.DeptRecord, operatorID int64) error {
-	return r.exec(ctx, `INSERT INTO sys_dept (id, code, name, orgId, parentId, leaderUserId, status, sortOrder, hierarchy, level, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
+	return r.exec(ctx, `INSERT INTO sys_dept (id, code, name, orgId, parentId, leaderUserId, status, sortOrder, hierarchy, level, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.Code), strings.TrimSpace(record.Name), record.OrgID, record.ParentID, nullableInt64(record.LeaderUserID), record.Status, record.SortOrder, record.Hierarchy, record.Level, nullableInt64(operatorID), nullableInt64(operatorID))
 }
 
@@ -924,7 +924,7 @@ func (r *Repository) FindPostsByIDs(ctx context.Context, postIDs []int64) ([]dom
 }
 
 func (r *Repository) CreatePost(ctx context.Context, record domain.PostRecord, operatorID int64) error {
-	return r.exec(ctx, `INSERT INTO sys_post (id, code, name, deptId, orgId, sortOrder, status, remark, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
+	return r.exec(ctx, `INSERT INTO sys_post (id, code, name, deptId, orgId, sortOrder, status, remark, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`,
 		record.ID, strings.TrimSpace(record.Code), strings.TrimSpace(record.Name), nullableInt64(record.DeptID), nullableInt64(record.OrgID), record.SortOrder, record.Status, nullableString(record.Remark), nullableInt64(operatorID), nullableInt64(operatorID))
 }
 
@@ -1185,4 +1185,89 @@ func nullableString(value string) any {
 		return nil
 	}
 	return trimmed
+}
+
+func (r *Repository) ListDimensionUserIDsPage(ctx context.Context, kind string, id, after int64, limit int) ([]int64, error) {
+	if id <= 0 || after < 0 || limit <= 0 || limit > 200 {
+		return nil, fmt.Errorf("invalid membership page")
+	}
+	switch kind {
+	case "post":
+		return r.ListUserIDsByPostIDPage(ctx, id, after, limit)
+	case "dept":
+		return r.listIDs(ctx, `SELECT DISTINCT userId FROM sys_user_dept WHERE deptId = ? AND userId > ? ORDER BY userId LIMIT ?`, id, after, limit)
+	case "org":
+		return r.listIDs(ctx, `SELECT DISTINCT userId FROM sys_user_org WHERE orgId = ? AND isDeleted = 0 AND userId > ? ORDER BY userId LIMIT ?`, id, after, limit)
+	default:
+		return nil, fmt.Errorf("unknown membership dimension")
+	}
+}
+
+// ListPostRoleChangeUserIDsPage selects members gaining or losing at least
+// one effective role. A direct grant or another post can keep that role alive.
+func (r *Repository) ListPostRoleChangeUserIDsPage(ctx context.Context, postID int64, changedRoles []int64, after int64, limit int) ([]int64, error) {
+	if len(changedRoles) == 0 {
+		return nil, nil
+	}
+	if postID <= 0 || after < 0 || limit <= 0 || limit > 200 {
+		return nil, fmt.Errorf("invalid post role change page")
+	}
+	query, args, err := sqlx.In(`SELECT id FROM sys_role WHERE id IN (?) AND status = 0 AND isDeleted = 0`, changedRoles)
+	if err != nil {
+		return nil, err
+	}
+	active, err := r.listIDs(ctx, query, args...)
+	if err != nil || len(active) == 0 {
+		return nil, err
+	}
+
+	// Keep reads within Seven's three-table limit. Page through post members
+	// even when the entire first page retains its roles via other grants.
+	result := make([]int64, 0, limit)
+	for {
+		members, err := r.ListUserIDsByPostIDPage(ctx, postID, after, limit)
+		if err != nil || len(members) == 0 {
+			return result, err
+		}
+		retained, err := r.retainedPostRoleUsers(ctx, postID, members, active)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range members {
+			if !retained[id] {
+				result = append(result, id)
+			}
+			if len(result) == limit {
+				return result, nil
+			}
+		}
+		if len(members) < limit {
+			return result, nil
+		}
+		after = members[len(members)-1]
+	}
+}
+
+// UNION counts a role only once, even when multiple other posts grant it.
+func (r *Repository) retainedPostRoleUsers(ctx context.Context, postID int64, members, roles []int64) (map[int64]bool, error) {
+	query, args, err := sqlx.In(`SELECT userId FROM (
+    SELECT userId,roleId FROM sys_user_role
+    WHERE userId IN (?) AND roleId IN (?) AND isDeleted = 0
+    UNION
+    SELECT up.userId,pr.roleId FROM sys_user_position up
+    JOIN sys_post_role pr ON pr.postId = up.postId
+    WHERE up.userId IN (?) AND pr.roleId IN (?) AND up.postId <> ? AND up.isDeleted = 0
+ ) other_grants GROUP BY userId HAVING COUNT(*) = ?`, members, roles, members, roles, postID, len(roles))
+	if err != nil {
+		return nil, err
+	}
+	ids, err := r.listIDs(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	retained := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		retained[id] = true
+	}
+	return retained, nil
 }

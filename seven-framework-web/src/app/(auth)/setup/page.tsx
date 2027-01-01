@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Form, Input, Spin, message } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Checkbox, Form, Input, Spin, message } from 'antd';
 import { LockOutlined, IdcardOutlined, UserOutlined } from '@ant-design/icons';
 import AuthShell from '../AuthShell';
 import { useNavigate } from 'react-router-dom';
@@ -47,6 +47,7 @@ export default function SetupPage() {
   const [setupStatus, setSetupStatus] = useState<SetupStatus | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
   const [statusError, setStatusError] = useState('');
+  const [bindGithub, setBindGithub] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const redirectTarget = useMemo(() => readSetupRedirectTarget(), []);
@@ -81,11 +82,12 @@ export default function SetupPage() {
   }, [accessToken, currentUser, navigate, redirectAfterSetup, redirectTarget]);
 
   useEffect(() => {
+    if (submitting) return;
     const timer = window.setTimeout(() => {
       void loadSetupStatus();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadSetupStatus]);
+  }, [loadSetupStatus, submitting]);
 
   const handleSubmit = async (values: SetupOwnerRequest) => {
     if (!setupStatus?.setupToken) {
@@ -113,7 +115,7 @@ export default function SetupPage() {
       }
       queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
       message.success('初始化完成，正在进入系统');
-      redirectAfterSetup(redirectTarget);
+      redirectAfterSetup(bindGithub ? '/account/settings?tab=security&bind=github' : redirectTarget);
     } catch (error) {
       const nextMessage = (error as { message?: string })?.message || '初始化失败，请稍后重试';
       message.error(nextMessage);
@@ -202,6 +204,11 @@ export default function SetupPage() {
             ]}
           >
             <Input.Password prefix={<LockOutlined />} size="large" autoComplete="new-password" placeholder="再次输入密码" />
+          </Form.Item>
+          <Form.Item>
+            <Checkbox checked={bindGithub} disabled={submitting} onChange={(e) => setBindGithub(e.target.checked)}>
+              创建后继续绑定 GitHub（可稍后设置）
+            </Checkbox>
           </Form.Item>
           <Button
             type="primary"

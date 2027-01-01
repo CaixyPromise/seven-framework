@@ -357,3 +357,34 @@ func TestTaskClaimRequiresListedAttemptAndStrictLocalScope(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLeaseOverrideKeepsSharedStoreAndFencing(t *testing.T) {
+	shared, mock, closeDB := newMockStore(t)
+	defer closeDB()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	shared.now = func() time.Time { return now }
+	for _, ttl := range []time.Duration{-time.Second, 0, defaultLeaseTTL + 1} {
+		if _, err := shared.WithLeaseTTL(ttl); err == nil {
+			t.Fatalf("accepted invalid TTL %s", ttl)
+		}
+	}
+	short, err := shared.WithLeaseTTL(7 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		store *Store
+		want  time.Duration
+	}{{short, 7 * time.Second}, {shared, defaultLeaseTTL}} {
+		mock.ExpectExec("(?s)UPDATE sys_outbox_event.*scopeId=.*retryCount=.*leaseUntil <= ").
+			WithArgs("worker", sqlmock.AnyArg(), now.Add(tc.want), now, int64(9), "task", "local", 2, "example", now, now).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		l, ok, err := tc.store.ClaimAttemptForScope(t.Context(), "task", "local", "example", 9, "worker", 2)
+		if err != nil || !ok || l.Token == "" || !l.Until.Equal(now.Add(tc.want)) {
+			t.Fatalf("unexpected claim %v %v", ok, err)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

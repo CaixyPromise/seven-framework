@@ -89,3 +89,43 @@ test('expiry removal converges the opened list and clears an opened detail witho
     ['nrc-expired'],
   ), false);
 });
+
+test('background authorization refresh distinguishes admission failures from invalid sessions', async () => {
+  const { createApiError, isTransientReadError } = await loadTypeScriptModule('../src/lib/http/error-semantics.ts');
+  for (const code of [42900, 50300, 50000, 50001]) {
+    assert.equal(isTransientReadError(createApiError({ code }, 'busy')), true, String(code));
+  }
+  for (const code of [40100, 40101, 40300, 40310]) {
+    assert.equal(isTransientReadError(createApiError({ code }, 'forbidden')), false, String(code));
+  }
+});
+
+test('replayed hints and reconnects share one applied authorization revision', async () => {
+  let calls = 0;
+  const load = async () => { calls++; };
+  const refresh = realtimeState.createAuthorizationRefresh(load);
+  await Promise.all([refresh('a'), refresh('a'), refresh('a')]);
+  await refresh('a');
+  assert.equal(calls, 1);
+  await refresh('b');
+  await refresh('a');
+  assert.equal(calls, 3, 'a real revert must refresh');
+  await realtimeState.createAuthorizationRefresh(load)('a');
+  assert.equal(calls, 4, 'no state shared between accounts');
+});
+
+test('authorization refresh catches up after an in-flight change and retries failures', async () => {
+  let calls = 0;
+  const refresh = realtimeState.createAuthorizationRefresh(async () => {
+    if (++calls === 3) throw new Error('unavailable');
+  });
+  await Promise.all([refresh('a'), refresh('b'), refresh('c')]);
+  await refresh('c');
+  assert.equal(calls, 2);
+  await assert.rejects(refresh('d'), /unavailable/);
+  await refresh('d');
+  assert.equal(calls, 4);
+  await refresh();
+  await refresh();
+  assert.equal(calls, 6, 'legacy hints always revalidate');
+});

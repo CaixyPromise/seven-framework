@@ -41,18 +41,19 @@ type postBatchRepository interface {
 }
 
 type Service struct {
-	repo            domain.Repository
-	domain          *domain.Service
-	password        *passwordinfra.Service
-	credentials     credentialfacade.UserCredentialFacade
-	files           filefacade.FileAssetBindingFacade
-	permissions     authorizationfacade.PermissionFacade
-	roleAssignments authorizationfacade.UserRoleAssignmentFacade
-	sessions        ssofacade.SessionFacade
-	managedSessions ssofacade.ManagedSessionFacade
-	transactor      store.Transactor
-	idGen           *xid.Generator
-	invalidations   cachegovernancefacade.InvalidationRegistrar
+	authorizationChanged authorizationfacade.StageAuthorization
+	repo                 domain.Repository
+	domain               *domain.Service
+	password             *passwordinfra.Service
+	credentials          credentialfacade.UserCredentialFacade
+	files                filefacade.FileAssetBindingFacade
+	permissions          authorizationfacade.PermissionFacade
+	roleAssignments      authorizationfacade.UserRoleAssignmentFacade
+	sessions             ssofacade.SessionFacade
+	managedSessions      ssofacade.ManagedSessionFacade
+	transactor           store.Transactor
+	idGen                *xid.Generator
+	invalidations        cachegovernancefacade.InvalidationRegistrar
 }
 
 type Option func(*Service)
@@ -115,6 +116,11 @@ func (s *Service) BindSessions(sessions ssofacade.SessionFacade) {
 // BindManagedSessions binds cutoff-based session revocation for trusted Node commands.
 func (s *Service) BindManagedSessions(sessions ssofacade.ManagedSessionFacade) {
 	s.managedSessions = sessions
+}
+
+// BindAuthorizationChanged binds the transactional notification writer.
+func (s *Service) BindAuthorizationChanged(notify authorizationfacade.StageAuthorization) {
+	s.authorizationChanged = notify
 }
 
 // BindCacheInvalidations installs the shared cache-governance Facade after
@@ -216,7 +222,7 @@ func (s *Service) CreateExternalSubject(ctx context.Context, command userfacade.
 		primaryDeptID = *command.DefaultDeptID
 		deptIDs = []int64{primaryDeptID}
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repo.CreateExternalSubject(txCtx, domain.ExternalSubjectCreateRecord{
 			ID:                   userID,
 			AccountName:          account,
@@ -314,7 +320,7 @@ func (s *Service) CreateFormSubject(ctx context.Context, command userfacade.Crea
 		primaryDeptID = *command.DefaultDeptID
 		deptIDs = []int64{primaryDeptID}
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repo.CreateFormSubject(txCtx, domain.FormSubjectCreateRecord{
 			ID:                   userID,
 			AccountName:          account,
@@ -614,7 +620,7 @@ func (s *Service) UpdatePassword(ctx context.Context, command userfacade.UpdateP
 		return apperrors.Wrap(apperrors.CodeSystemError, apperrors.KindSystem, "密码加密失败", err)
 	}
 	now := time.Now().UTC()
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		if err := s.credentials.UpsertPasswordCredential(txCtx, credentialfacade.UpsertPasswordCredentialCommand{
 			UserID:             command.UserID,
 			PasswordHash:       hash,
@@ -634,7 +640,7 @@ func (s *Service) UpdateLockState(ctx context.Context, command userfacade.Update
 	if command.UserID <= 0 {
 		return apperrors.Params("userId不能为空")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		if command.Status != domain.UserStatusNormal {
 			if err := s.guardUserDeactivation(txCtx, command.UserID); err != nil {
 				return err
@@ -856,7 +862,7 @@ func (s *Service) CreateAdminUser(ctx context.Context, command userfacade.AdminU
 		return 0, apperrors.Wrap(apperrors.CodeSystemError, apperrors.KindSystem, "密码加密失败", err)
 	}
 	now := time.Now().UTC()
-	err = s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	err = s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repo.CreateAdminUser(txCtx, domain.AdminUserCreateRecord{
 			ID: userID, AccountName: account, NickName: nickname, Email: command.Email, Phone: command.UserPhone,
 			Gender: command.UserGender, Profile: command.Remark, Status: status, OperatorID: command.OperatorID,
@@ -940,7 +946,7 @@ func (s *Service) UpdateAdminUser(ctx context.Context, command userfacade.AdminU
 	if command.Status != nil && status != existing.Status {
 		statusUpdate = &status
 	}
-	err = s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	err = s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		if statusUpdate != nil && *statusUpdate != domain.UserStatusNormal {
 			if err := s.guardUserDeactivation(txCtx, userID); err != nil {
 				return err
@@ -978,7 +984,7 @@ func (s *Service) DeleteAdminUser(ctx context.Context, command userfacade.AdminU
 	if err := stepup.Require(command.StepUpProof, stepUpActionAdminDeleteUser, adminDeleteUserBinding(userID)); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		if err := s.guardUserDeactivation(txCtx, userID); err != nil {
 			return err
 		}
@@ -1011,7 +1017,7 @@ func (s *Service) UpdateAdminUserStatus(ctx context.Context, command userfacade.
 	if err := stepup.Require(command.StepUpProof, stepUpActionAdminChangeUserStatus, adminChangeUserStatusBinding(userID, status)); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		if status != domain.UserStatusNormal {
 			if err := s.guardUserDeactivation(txCtx, userID); err != nil {
 				return err
@@ -1071,7 +1077,7 @@ func (s *Service) SetManagedUserStatus(ctx context.Context, command userfacade.S
 	}
 	intentChanged := command.ExpectedStatus != command.Status
 	statusApplied := false
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		if command.Status != domain.UserStatusNormal {
 			if err := s.guardUserDeactivation(txCtx, command.UserID); err != nil {
 				return err
@@ -1172,7 +1178,7 @@ func (s *Service) AssignUserOrgs(ctx context.Context, command userfacade.Relatio
 	if err := s.ensureRelationOperator(ctx, command.OperatorID); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		return s.repo.ReplaceUserOrgs(txCtx, command.UserID, command.IDs, command.PrimaryID, command.OperatorID)
 	}); err != nil {
 		return err
@@ -1183,7 +1189,7 @@ func (s *Service) AssignUserDepts(ctx context.Context, command userfacade.Relati
 	if err := s.ensureRelationOperator(ctx, command.OperatorID); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		return s.repo.ReplaceUserDepts(txCtx, command.UserID, command.IDs, command.PrimaryID, command.OperatorID)
 	}); err != nil {
 		return err
@@ -1194,7 +1200,7 @@ func (s *Service) AssignUserPosts(ctx context.Context, command userfacade.Relati
 	if err := s.ensureRelationOperator(ctx, command.OperatorID); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		return s.repo.ReplaceUserPosts(txCtx, command.UserID, command.IDs, command.PrimaryID, command.OperatorID)
 	}); err != nil {
 		return err
@@ -1367,7 +1373,7 @@ func (s *Service) CreateOrg(ctx context.Context, command userfacade.OrgCommand) 
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		return s.repo.CreateOrg(txCtx, record, command.OperatorID)
 	})
 }
@@ -1376,7 +1382,7 @@ func (s *Service) UpdateOrg(ctx context.Context, command userfacade.OrgCommand) 
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("org", command.ID), func(txCtx context.Context) error {
 		return s.repo.UpdateOrg(txCtx, record, command.OperatorID)
 	})
 }
@@ -1399,7 +1405,7 @@ func (s *Service) DeleteOrg(ctx context.Context, orgID int64) error {
 		}
 		return apperrors.Operation("组织下存在用户，不能删除")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		return s.repo.DeleteOrg(txCtx, orgID)
 	})
 }
@@ -1456,7 +1462,7 @@ func (s *Service) ChangeOrgStatus(ctx context.Context, orgID int64, status int, 
 	if status != 0 && status != 1 {
 		return apperrors.Params("组织状态错误")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("org", orgID), func(txCtx context.Context) error {
 		return s.repo.UpdateOrgStatus(txCtx, orgID, status, operatorID)
 	})
 }
@@ -1464,7 +1470,7 @@ func (s *Service) MoveOrg(ctx context.Context, orgID, newParentID int64, operato
 	if orgID == newParentID {
 		return apperrors.Params("父组织不能是自身")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("org", orgID), func(txCtx context.Context) error {
 		return s.repo.UpdateOrgParent(txCtx, orgID, newParentID, operatorID)
 	})
 }
@@ -1496,7 +1502,7 @@ func (s *Service) CreateDept(ctx context.Context, command userfacade.DeptCommand
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		return s.repo.CreateDept(txCtx, record, command.OperatorID)
 	})
 }
@@ -1505,7 +1511,7 @@ func (s *Service) UpdateDept(ctx context.Context, command userfacade.DeptCommand
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("dept", command.ID), func(txCtx context.Context) error {
 		return s.repo.UpdateDept(txCtx, record, command.OperatorID)
 	})
 }
@@ -1522,7 +1528,7 @@ func (s *Service) DeleteDept(ctx context.Context, deptID int64) error {
 		}
 		return apperrors.Operation("部门下存在用户，不能删除")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		return s.repo.DeleteDept(txCtx, deptID)
 	})
 }
@@ -1571,7 +1577,7 @@ func (s *Service) CreatePost(ctx context.Context, command userfacade.PostCommand
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		return s.repo.CreatePost(txCtx, record, command.OperatorID)
 	})
 }
@@ -1580,7 +1586,7 @@ func (s *Service) UpdatePost(ctx context.Context, command userfacade.PostCommand
 	if err != nil {
 		return err
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("post", command.ID), func(txCtx context.Context) error {
 		return s.repo.UpdatePost(txCtx, record, command.OperatorID)
 	})
 }
@@ -1588,7 +1594,7 @@ func (s *Service) DeletePost(ctx context.Context, postID int64) error {
 	if s.transactor == nil || !s.transactor.Enabled() {
 		return apperrors.System("岗位删除事务能力未配置")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if count, err := s.repo.CountUserPostByPostID(txCtx, postID); err != nil || count > 0 {
 			if err != nil {
 				return err
@@ -1613,7 +1619,7 @@ func (s *Service) BatchDeletePosts(ctx context.Context, postIDs []int64) error {
 	if s.transactor == nil || !s.transactor.Enabled() {
 		return apperrors.System("岗位批量删除事务能力未配置")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		referenced, err := batchRepo.ListReferencedPostIDs(txCtx, ids)
 		if err != nil {
 			return err
@@ -1628,7 +1634,7 @@ func (s *Service) ChangePostStatus(ctx context.Context, postID int64, status int
 	if status != 0 && status != 1 {
 		return apperrors.Params("岗位状态错误")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.dimensionMembers("post", postID), func(txCtx context.Context) error {
 		return s.repo.UpdatePostStatus(txCtx, postID, status, operatorID)
 	})
 }
@@ -1647,7 +1653,11 @@ func (s *Service) AssignPostRoles(ctx context.Context, command userfacade.PostRo
 	if !ok || consistent == nil || !consistent.Enabled() {
 		return apperrors.System("岗位角色分配一致性事务能力未配置")
 	}
-	if err := s.withAuthorizationInvalidationBoundary(ctx, consistent.WithinConsistentTransaction, func(txCtx context.Context) error {
+	var changed []int64
+	recipients := func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		return s.repo.ListPostRoleChangeUserIDsPage(ctx, command.PostID, changed, after, limit)
+	}
+	if err := s.withAuthorizationInvalidationBoundary(ctx, consistent.WithinConsistentTransaction, recipients, func(txCtx context.Context) error {
 		if len(roleIDs) > 0 {
 			guard, ok := s.permissions.(authorizationfacade.PostRoleAssignmentGuardFacade)
 			if !ok {
@@ -1661,10 +1671,24 @@ func (s *Service) AssignPostRoles(ctx context.Context, command userfacade.PostRo
 				return apperrors.Forbidden("无权分配该岗位角色")
 			}
 		}
-		if err := s.repo.ReplacePostRoles(txCtx, command.PostID, roleIDs, command.OperatorID); err != nil {
+		previous, err := s.repo.ListPostRoleIDs(txCtx, command.PostID)
+		if err != nil {
 			return err
 		}
-		return nil
+		// Both lists contain distinct IDs. Only the symmetric difference can change access.
+		delta := make(map[int64]bool, len(previous)+len(roleIDs))
+		for _, id := range previous {
+			delta[id] = true
+		}
+		for _, id := range roleIDs {
+			delta[id] = !delta[id]
+		}
+		for id, diff := range delta {
+			if diff {
+				changed = append(changed, id)
+			}
+		}
+		return s.repo.ReplacePostRoles(txCtx, command.PostID, roleIDs, command.OperatorID)
 	}); err != nil {
 		return err
 	}
@@ -1685,11 +1709,11 @@ func (s *Service) withTx(ctx context.Context, fn func(context.Context) error) er
 // projections with the same user mutation. Generation invalidation is
 // class-wide and bounded: it never enumerates every user affected by an
 // organization, department, post, or status change to be correct.
-func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, fn func(context.Context) error) error {
-	return s.withAuthorizationInvalidationBoundary(ctx, s.withTx, fn)
+func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, recipients authorizationfacade.RecipientPage, fn func(context.Context) error) error {
+	return s.withAuthorizationInvalidationBoundary(ctx, s.withTx, recipients, fn)
 }
 
-func (s *Service) withAuthorizationInvalidationBoundary(ctx context.Context, boundary cachegovernancefacade.TransactionBoundary, fn func(context.Context) error) error {
+func (s *Service) withAuthorizationInvalidationBoundary(ctx context.Context, boundary cachegovernancefacade.TransactionBoundary, recipients authorizationfacade.RecipientPage, fn func(context.Context) error) error {
 	return cachegovernancefacade.RunInvalidatedMutationClasses(ctx, boundary, s.transactor, s.invalidations, []cachepolicy.DataClass{
 		cachepolicy.DataClassAuthorizationContext,
 		cachepolicy.DataClassAuthorizationMenus,
@@ -1697,7 +1721,22 @@ func (s *Service) withAuthorizationInvalidationBoundary(ctx context.Context, bou
 		if err := fn(txCtx); err != nil {
 			return false, err
 		}
-		return true, adminfacade.AppendMutationAudit(txCtx)
+		if err := adminfacade.AppendMutationAudit(txCtx); err != nil {
+			return false, err
+		}
+		if s.authorizationChanged != nil && recipients != nil {
+			after, err := s.authorizationChanged(txCtx, recipients)
+			if err != nil {
+				return false, err
+			}
+			if after != nil {
+				hooks, ok := s.transactor.(cachegovernancefacade.CompletionCallbacks)
+				if !ok || !hooks.RegisterAfterCommit(txCtx, after) {
+					return false, apperrors.System("授权通知缺少事务提交回调")
+				}
+			}
+		}
+		return true, nil
 	})
 }
 
@@ -2103,4 +2142,10 @@ func sanitizeOptional(value *string) *string {
 	}
 	trimmed := strings.TrimSpace(*value)
 	return &trimmed
+}
+
+func (s *Service) dimensionMembers(kind string, id int64) authorizationfacade.RecipientPage {
+	return func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		return s.repo.ListDimensionUserIDsPage(ctx, kind, id, after, limit)
+	}
 }

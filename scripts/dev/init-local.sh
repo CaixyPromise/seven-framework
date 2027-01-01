@@ -10,6 +10,7 @@ Usage:
 Options:
   --redis-addr <host:port>   Redis endpoint (default: 127.0.0.1:6379)
   --rabbitmq-url <url>       Enable RabbitMQ with this URL
+  --external-login           Enable third-party account configuration
   --server-port <port>       API port (default: 9277)
 
 The generated configuration and keys are stored below the ignored .local/
@@ -28,6 +29,7 @@ dsn=""
 redis_addr="127.0.0.1:6379"
 rabbitmq_url=""
 server_port="9277"
+external_login=false
 
 while (($# > 0)); do
   case "$1" in
@@ -48,6 +50,10 @@ while (($# > 0)); do
     --rabbitmq-url)
       rabbitmq_url="${2:-}"
       shift 2
+      ;;
+    --external-login)
+      external_login=true
+      shift
       ;;
     --server-port)
       server_port="${2:-}"
@@ -169,7 +175,7 @@ sso:
     keyStatusByKid:
       local-sso-v1: ACTIVE
 externalLogin:
-  enabled: false
+  enabled: $external_login
 authorization:
   internal:
     enabled: false

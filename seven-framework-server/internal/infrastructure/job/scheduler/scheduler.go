@@ -59,6 +59,17 @@ func New(cfg config.SchedulerConfig, log *zap.Logger, reg Registry, locker locki
 	return service, nil
 }
 
+// A fenced job can request a shorter lock so a dead poller does not
+// outlive the leases of the work it claimed. Never extend the configured TTL.
+func jobLockTTL(job Job, configured time.Duration) time.Duration {
+	if bounded, ok := job.(interface{ SchedulerLockTTL() time.Duration }); ok {
+		if limit := bounded.SchedulerLockTTL(); limit > 0 {
+			return min(limit, configured)
+		}
+	}
+	return configured
+}
+
 func (s *Service) Register(job Job) error {
 	if s.registry != nil {
 		if err := s.registry.Register(job); err != nil {
@@ -68,10 +79,15 @@ func (s *Service) Register(job Job) error {
 	if !s.cfg.Enabled {
 		return nil
 	}
+	ttl := jobLockTTL(job, s.cfg.Lock.TTL)
+	useLock := s.cfg.Lock.Enabled
+	if local, ok := job.(interface{ PerInstance() bool }); ok && local.PerInstance() {
+		useLock = false
+	}
 	_, err := s.cron.AddJob(job.Spec(), cron.FuncJob(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), s.cfg.Lock.TTL)
+		ctx, cancel := context.WithTimeout(context.Background(), ttl)
 		defer cancel()
-		if execErr := runner.Execute(ctx, job, s.cfg.Lock.Enabled, s.cfg.Lock.TTL, s.locker, s.metrics); execErr != nil {
+		if execErr := runner.Execute(ctx, job, useLock, ttl, s.locker, s.metrics); execErr != nil {
 			s.logger.Error("scheduler_job_failed", zap.String("job", job.Name()), zap.Error(execErr))
 		}
 	}))

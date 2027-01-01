@@ -151,6 +151,7 @@ func externalLoginTestEngine(handler *Handler, admin bool, permissions string) *
 		}
 		reqCtx.Next(ctx)
 	})
+	engine.GET("/external-login/me/:providerCode/start", handler.StartCurrentUserBinding)
 	engine.GET("/login/external/providers", handler.ListLoginMethods)
 	engine.GET("/login/external/:providerCode/start", handler.StartExternalLogin)
 	engine.GET("/login/external/:providerCode/callback", handler.CompleteExternalCallback)
@@ -195,6 +196,7 @@ type fakeExternalLoginService struct {
 	start                  *facade.StartExternalLoginResult
 	result                 *facade.ExternalLoginResult
 	rejectCallbackProvider string
+	startBindUser          int64
 	startProvider          string
 	callbackProvider       string
 	callbackCalls          int
@@ -209,6 +211,7 @@ func (f *fakeExternalLoginService) ListLoginMethods(context.Context, facade.List
 }
 
 func (f *fakeExternalLoginService) StartExternalLogin(_ context.Context, req facade.StartExternalLoginRequest) (*facade.StartExternalLoginResult, error) {
+	f.startBindUser = req.BindUserID
 	f.startProvider = req.ProviderCode
 	if f.start != nil {
 		return f.start, nil
@@ -368,4 +371,18 @@ func (f *fakeExternalLoginAuth) GetUserPermissionsByModule(context.Context, auth
 }
 func (f *fakeExternalLoginAuth) ValidateStepUpToken(context.Context, authorizationfacade.RequestScope, authorizationfacade.StepUpValidateRequest) (bool, error) {
 	return true, nil
+}
+
+func TestBindingFromAuthenticatedSetupAndAccountSettings(t *testing.T) {
+	svc := &fakeExternalLoginService{start: &facade.StartExternalLoginResult{RedirectURL: "https://github.com/login/oauth/authorize?state=state-1", StateID: "internal"}}
+	engine := externalLoginTestEngine(NewHandler(svc), false, "")
+	const path = "/external-login/me/github/start"
+	r := ut.PerformRequest(engine.Engine, http.MethodGet, path+"?responseMode=json&bindUserId=2", nil)
+	assertBusinessCode(t, r, apperrors.CodeSuccess)
+	if svc.startBindUser != 1001 || svc.startProvider != "github" || !strings.Contains(r.Body.String(), "redirectUrl") || strings.Contains(r.Body.String(), "internal") {
+		t.Fatal("binding session or payload")
+	}
+	if ut.PerformRequest(engine.Engine, http.MethodGet, path, nil).Code != 302 {
+		t.Fatal("standard redirect changed")
+	}
 }

@@ -45,7 +45,7 @@ func (s *Service) publishDirect(ctx context.Context, request facade.PublishReque
 			return err
 		}
 		if existing != nil {
-			existingWarnings, matchErr := s.applyExistingDirectIdempotency(txCtx, existing, item, audience, request.ExternalRecipients, request.StaticRoutes, receipt)
+			existingWarnings, matchErr := s.applyExistingDirectIdempotency(txCtx, existing, item, audience, request, receipt)
 			if matchErr != nil {
 				return matchErr
 			}
@@ -57,6 +57,9 @@ func (s *Service) publishDirect(ctx context.Context, request facade.PublishReque
 		preparedExternal, preparedWarnings, prepareErr := s.prepareExternalRecipients(txCtx, request.ExternalRecipients)
 		if prepareErr != nil {
 			return prepareErr
+		}
+		for i := range preparedExternal {
+			preparedExternal[i].includeContent = request.IncludeExternalContent && domain.IsEnterpriseApplicationChannelType(preparedExternal[i].channel.ChannelType)
 		}
 		preparedStatic, staticErr := s.prepareStaticRoutes(txCtx, request.StaticRoutes)
 		if staticErr != nil {

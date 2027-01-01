@@ -153,13 +153,24 @@ func (s session) call(path string, input any) fields {
 
 func (s session) expect(path string, input any, code int, headers map[string]string) fields {
 	s.t.Helper()
+	data, _ := s.request(path, input, code, headers).(fields)
+	return data
+}
+
+type putFields map[string]any
+
+func (s session) request(path string, input any, code int, headers map[string]string) any {
+	s.t.Helper()
 	method, contentType := http.MethodGet, "application/json"
 	var body []byte
 	switch v := input.(type) {
 	case url.Values:
 		method, contentType, body = http.MethodPost, "application/x-www-form-urlencoded", []byte(v.Encode())
-	case fields:
+	case fields, putFields:
 		method = http.MethodPost
+		if _, ok := v.(putFields); ok {
+			method = http.MethodPut
+		}
 		var err error
 		body, err = json.Marshal(v)
 		check(s.t, err)
@@ -201,8 +212,7 @@ func (s session) expect(path string, input any, code int, headers map[string]str
 	if path == "/user/create" && code == 0 && result["data"] != true {
 		s.t.Fatal("create user did not return success")
 	}
-	data, _ := result["data"].(map[string]any)
-	return data
+	return result["data"]
 }
 
 // Enroll only the throwaway owner through the same password and OTP steps as the console.

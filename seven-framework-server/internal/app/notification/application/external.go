@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"sort"
 	"strings"
 
@@ -24,6 +25,7 @@ const (
 // operator-configured connection. Its Subject is held in memory only until it
 // is encrypted into the immutable target snapshot.
 type preparedExternalRecipient struct {
+	includeContent      bool
 	channel             domain.Channel
 	identityKind        string
 	subject             string
@@ -66,40 +68,55 @@ func (s *Service) prepareExternalRecipients(ctx context.Context, recipients []fa
 			return nil, nil, apperrors.Params("第三方收件人字段长度无效")
 		}
 		channel, found := channels[connectionRef]
-		if !found || channel.Status != domain.ChannelStatusEnabled || !domain.IsEnterpriseApplicationChannelType(channel.ChannelType) {
-			return nil, nil, apperrors.Operation("企业应用连接不可用")
+		if !found || channel.Status != domain.ChannelStatusEnabled || (!domain.IsEnterpriseApplicationChannelType(channel.ChannelType) && channel.ChannelType != domain.ChannelTypeEmail) {
+			return nil, nil, apperrors.Operation("通知连接不可用")
 		}
 		if strings.TrimSpace(channel.ScopeID) == "" || channel.ScopeID != s.scopeID {
 			return nil, nil, apperrors.Operation("企业应用连接不属于当前作用域")
 		}
-		if !domain.SupportsEnterpriseApplicationIdentityKind(channel.ChannelType, identityKind) {
+		if !domain.SupportsExternalTarget(channel.ChannelType, identityKind) {
 			return nil, nil, apperrors.Params("第三方目标身份类型与企业应用连接不匹配")
 		}
 		subject, err = domain.NormalizeExternalTargetSubject(identityKind, subject)
 		if err != nil {
 			return nil, nil, apperrors.Params("第三方目标标识无效")
 		}
-		if _, err := domain.ParseEnterpriseApplicationConfig(channel.ChannelType, channel.ConfigJSON); err != nil {
-			return nil, nil, apperrors.Operation("企业应用连接配置不完整")
-		}
-		if strings.TrimSpace(channel.SecretCiphertext) == "" || strings.TrimSpace(channel.SecretEDEK) == "" || strings.TrimSpace(channel.SecretWrapKeyRef) == "" {
-			return nil, nil, apperrors.Operation("企业应用连接密钥未配置")
-		}
-		settings, err := domain.ParseProviderParameterSettings(channel.MetadataJSON)
-		if err != nil {
-			return nil, nil, apperrors.Operation("企业应用参数配置无效")
-		}
-		settings, err = domain.NormalizeProviderParameterSettings(channel.ChannelType, settings)
-		if err != nil {
-			return nil, nil, apperrors.Operation("企业应用参数配置无效")
-		}
-		resolved, provided, parameterWarnings := domain.ResolveProviderParameters(channel.ChannelType, settings, recipient.ProviderParams)
-		for _, warning := range parameterWarnings {
-			warnings = append(warnings, facade.ProviderParameterWarning{Provider: warning.Provider, Key: warning.Key, Reason: warning.Reason})
-		}
-		paramsJSON, err := domain.CanonicalProviderParamsJSON(resolved)
-		if err != nil {
-			return nil, nil, fmt.Errorf("encode enterprise application parameters: %w", err)
+		var resolved, provided map[string]any
+		paramsJSON := "{}"
+		if channel.ChannelType == domain.ChannelTypeEmail {
+			if len(recipient.ProviderParams) > 0 {
+				return nil, nil, apperrors.Params("邮件渠道不接受应用参数")
+			}
+			var cfg struct {
+				Host string `json:"host"`
+			}
+			if json.Unmarshal([]byte(channel.ConfigJSON), &cfg) != nil || strings.TrimSpace(cfg.Host) == "" {
+				return nil, nil, apperrors.Operation("邮件渠道配置不完整")
+			}
+		} else {
+			var parameterWarnings []domain.ProviderParameterWarning
+			if _, err := domain.ParseEnterpriseApplicationConfig(channel.ChannelType, channel.ConfigJSON); err != nil {
+				return nil, nil, apperrors.Operation("企业应用连接配置不完整")
+			}
+			if strings.TrimSpace(channel.SecretCiphertext) == "" || strings.TrimSpace(channel.SecretEDEK) == "" || strings.TrimSpace(channel.SecretWrapKeyRef) == "" {
+				return nil, nil, apperrors.Operation("企业应用连接密钥未配置")
+			}
+			settings, err := domain.ParseProviderParameterSettings(channel.MetadataJSON)
+			if err != nil {
+				return nil, nil, apperrors.Operation("企业应用参数配置无效")
+			}
+			settings, err = domain.NormalizeProviderParameterSettings(channel.ChannelType, settings)
+			if err != nil {
+				return nil, nil, apperrors.Operation("企业应用参数配置无效")
+			}
+			resolved, provided, parameterWarnings = domain.ResolveProviderParameters(channel.ChannelType, settings, recipient.ProviderParams)
+			for _, warning := range parameterWarnings {
+				warnings = append(warnings, facade.ProviderParameterWarning{Provider: warning.Provider, Key: warning.Key, Reason: warning.Reason})
+			}
+			paramsJSON, err = domain.CanonicalProviderParamsJSON(resolved)
+			if err != nil {
+				return nil, nil, fmt.Errorf("encode enterprise application parameters: %w", err)
+			}
 		}
 		subjectDigest, subjectDigestKeyRef, err := s.digester.Digest(ctx, "", s.scopeID, connectionRef, identityKind, subject)
 		if err != nil || strings.TrimSpace(subjectDigest) == "" || strings.TrimSpace(subjectDigestKeyRef) == "" {
@@ -136,7 +153,7 @@ func (s *Service) prepareExternalRecipients(ctx context.Context, recipients []fa
 	return prepared, warnings, nil
 }
 
-func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, incoming *domain.LogicalNotification, audience domain.AudienceSnapshot, recipients []facade.ExternalRecipient, staticRoutes []facade.StaticRoute, receipt *facade.PublishReceipt) ([]facade.ProviderParameterWarning, error) {
+func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, incoming *domain.LogicalNotification, audience domain.AudienceSnapshot, request facade.PublishRequest, receipt *facade.PublishReceipt) ([]facade.ProviderParameterWarning, error) {
 	if existing == nil || incoming == nil || receipt == nil {
 		return nil, fmt.Errorf("notification idempotency state is invalid")
 	}
@@ -144,11 +161,11 @@ func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, 
 	if err != nil {
 		return nil, err
 	}
-	warnings, err := s.matchExistingExternalTargets(ctx, targets, recipients)
+	warnings, err := s.matchExistingExternalTargets(ctx, targets, request.ExternalRecipients)
 	if err != nil {
 		return nil, err
 	}
-	routes, err := s.matchExistingStaticRoutes(ctx, existing, staticRoutes)
+	routes, err := s.matchExistingStaticRoutes(ctx, existing, request.StaticRoutes)
 	if err != nil {
 		return nil, err
 	}
@@ -160,6 +177,7 @@ func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, 
 			IdentityKind:       target.IdentityKind,
 			SubjectDigest:      target.SubjectDigest,
 			ProviderParamsJSON: normalizedProviderParamsJSON(target.ProviderParamsJSON),
+			IncludeContent:     request.IncludeExternalContent && domain.IsEnterpriseApplicationChannelType(target.ProviderCode),
 		})
 	}
 	comparison := *incoming
@@ -198,7 +216,7 @@ func (s *Service) matchExistingExternalTargets(ctx context.Context, targets []do
 		var matchedTarget *domain.ExternalTarget
 		for index := range targets {
 			target := &targets[index]
-			if target.ConnectionRef != connectionRef || target.IdentityKind != identityKind || !domain.SupportsEnterpriseApplicationIdentityKind(target.ProviderCode, identityKind) {
+			if target.ConnectionRef != connectionRef || target.IdentityKind != identityKind || !domain.SupportsExternalTarget(target.ProviderCode, identityKind) {
 				continue
 			}
 			digest, _, digestErr := s.digester.Digest(ctx, target.SubjectDigestKeyRef, target.ScopeID, connectionRef, identityKind, subject)
@@ -277,6 +295,7 @@ func (s *Service) externalRecipientFingerprints(items []preparedExternalRecipien
 			IdentityKind:       item.identityKind,
 			SubjectDigest:      item.subjectDigest,
 			ProviderParamsJSON: item.providerParamsJSON,
+			IncludeContent:     item.includeContent,
 		})
 	}
 	return result
@@ -384,6 +403,13 @@ func (s *Service) createExternalTargetsAndDeliveriesWithScene(ctx context.Contex
 			CreatorID:    notification.CreatorID,
 			CreateTime:   createdAt,
 			UpdateTime:   createdAt,
+		}
+		if connection.ChannelType == domain.ChannelTypeEmail {
+			delivery.RenderedText = notification.Content
+			delivery.RenderedHTML = `<div style="white-space:pre-wrap;line-height:1.65">` + html.EscapeString(notification.Content) + "</div>"
+			delivery.TargetMasked = maskTarget(items[index].subject)
+		} else if items[index].includeContent {
+			delivery.RenderedText = boundedExternalRenderedText(notification.Content, notification.Title)
 		}
 		if hasRender {
 			delivery.SceneCode = render.SceneCode

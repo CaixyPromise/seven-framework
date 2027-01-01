@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/authorization/domain"
+	authorizationfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/authorization/facade"
 	cachegovernancefacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/cache_governance/facade"
 	cacheinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/cache"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/cachepolicy"
@@ -322,3 +323,131 @@ func (*authorizationSnapshotGovernedCache) GovernedStatus() cacheinfra.GovernedS
 }
 
 func governedSnapshotTimePointer(value time.Time) *time.Time { return &value }
+
+func TestRealtimeRevisionUsesCurrentEffectiveState(t *testing.T) {
+	repo := newAuthorizationSnapshotRepo()
+	svc, _ := newGovernedAuthorizationSnapshotService(repo)
+	read := func(id int64) string {
+		t.Helper()
+		token, err := svc.RealtimeRevision(t.Context(), id)
+		if err != nil || len(token) != 64 {
+			t.Fatalf("revision unavailable: %v", err)
+		}
+		return token
+	}
+	first := read(1001)
+	if first != read(1001) || first == read(1002) {
+		t.Fatal("revision must be stable and scoped to the authenticated subject")
+	}
+	repo.menus[1].SortOrder++
+	if first == read(1001) {
+		t.Fatal("menu-only change missed")
+	}
+	repo.menus[1].SortOrder--
+	if first != read(1001) {
+		t.Fatal("reverting restores original effective state")
+	}
+	repo.directRolesByUser[1001] = []int64{2}
+	granted := read(1001)
+	if first == granted {
+		t.Fatal("role-only change missed")
+	}
+	role := repo.rolesByID[2]
+	role.Name = "Renamed"
+	repo.rolesByID[2] = role
+	if granted == read(1001) {
+		t.Fatal("display change missed")
+	}
+	repo.setAvailability(false, false)
+	if v, err := svc.RealtimeRevision(t.Context(), 1001); err == nil || v != "" {
+		t.Fatal("unavailable user received a revision")
+	}
+}
+
+func TestHandshakeSubscribesBeforeReadingAndUsesOneSnapshot(t *testing.T) {
+	repo := newAuthorizationSnapshotRepo()
+	svc, _ := newGovernedAuthorizationSnapshotService(repo)
+	observed := false
+	h := &authorizationfacade.RealtimeHandshake{Subscribe: func(_ context.Context, id int64) error {
+		if id != 1001 || repo.contextLoads() != 0 {
+			t.Fatal("incorrect user or late subscription")
+		}
+		observed = true
+		return nil
+	}}
+	ctx := authorizationfacade.WithRealtimeHandshake(t.Context(), h)
+	user, err := svc.BuildUserContext(ctx, 1001, "session", nil, nil, "bearer")
+	if err != nil || !observed || user.SessionID != "session" || len(h.Revision) != 64 || repo.contextLoads() != 1 || repo.menuRead != 1 {
+		t.Fatalf("invalid handshake or duplicate load: %v", err)
+	}
+	rev, err := svc.RealtimeRevision(t.Context(), 1001)
+	if err != nil || h.Revision != rev {
+		t.Fatal("reconnect and update disagree")
+	}
+}
+
+func TestCurrentReadReusesOnlyAuthenticatedRequest(t *testing.T) {
+	repo := newAuthorizationSnapshotRepo()
+	svc := NewService(nilConfig(), nil, &serialTestTransactor{}, repo, domain.NewService(), nil, nil, nil, nil, nil)
+	want, err := svc.GetUserVO(t.Context(), 1001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := repo.contextLoads()
+	ctx := WithCurrentUserRead(t.Context(), false)
+	user, err := svc.BuildUserContext(ctx, 1001, "one", nil, nil, "bearer")
+	if err != nil || user.SessionID != "one" {
+		t.Fatal("missing current session", err)
+	}
+	got, err := svc.GetLoginUser(ctx, authorizationfacade.RequestScope{UserID: 1001})
+	if err != nil || !reflect.DeepEqual(got, want) || repo.contextLoads() != before+1 || repo.menuLoads() != 0 {
+		t.Fatal("profile mismatch or duplicate source read", err)
+	}
+	other, err := svc.GetLoginUser(ctx, authorizationfacade.RequestScope{UserID: 1002})
+	if err != nil || other.UserID != 1002 {
+		t.Fatal("profile crossed users", err)
+	}
+	ctx = WithCurrentUserRead(t.Context(), true)
+	before = repo.contextLoads()
+	if _, err = svc.BuildUserContext(ctx, 1001, "two", nil, nil, "cookie"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := svc.GetCurrentUserMenus(ctx, 1001)
+	if err != nil || len(tree) != 1 || repo.contextLoads() != before+1 || repo.menuLoads() != 1 {
+		t.Fatal("second menu read", err)
+	}
+	repo.menus = nil
+	tree, err = svc.GetCurrentUserMenus(ctx, 1002)
+	if err != nil || len(tree) != 0 || repo.menuLoads() != 2 {
+		t.Fatal("menu crossed users", err)
+	}
+	fresh := WithCurrentUserRead(t.Context(), true)
+	if _, err = svc.BuildUserContext(fresh, 1001, "two", nil, nil, "cookie"); err != nil {
+		t.Fatal(err)
+	}
+	tree, err = svc.GetCurrentUserMenus(fresh, 1001)
+	if err != nil || len(tree) != 0 || repo.menuLoads() != 3 {
+		t.Fatal("menu crossed requests", err)
+	}
+	repo.setAvailability(true, true)
+	if _, err = svc.BuildUserContext(WithCurrentUserRead(t.Context(), false), 1001, "one", nil, nil, "bearer"); err == nil {
+		t.Fatal("locked user admitted")
+	}
+}
+
+func TestCurrentReadKeepsGovernedPreflights(t *testing.T) {
+	repo := newAuthorizationSnapshotRepo()
+	svc, cache := newGovernedAuthorizationSnapshotService(repo)
+	for i := 0; i < 2; i++ {
+		ctx := WithCurrentUserRead(t.Context(), true)
+		if _, err := svc.BuildUserContext(ctx, 1001, "s", nil, nil, "bearer"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := svc.GetCurrentUserMenus(ctx, 1001); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cache.hits != 2 || repo.menuLoads() != 1 {
+		t.Fatal("governed snapshots bypassed")
+	}
+}

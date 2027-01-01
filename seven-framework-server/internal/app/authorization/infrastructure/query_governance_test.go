@@ -63,6 +63,13 @@ func TestRoleGrantBatchLockAndAffectedUserPageAreBounded(t *testing.T) {
 	if _, err := repo.ListUserIDsByRoleIDsPage(context.Background(), []int64{10}, 0, authorizationSetQueryChunkSize+1); err == nil {
 		t.Fatal("expected oversized affected-user page to fail closed")
 	}
+	mock.ExpectQuery(`FROM sys_user_permission WHERE permissionId = \? AND userId > \? AND isDeleted = 0 AND \(NOT type OR expireTime IS NULL OR expireTime > NOW\(\)\) ORDER BY userId ASC LIMIT \?`).
+		WithArgs(int64(11), int64(400), 200).
+		WillReturnRows(sqlmock.NewRows([]string{"userId"}).AddRow(int64(402)))
+	users, err = repo.ListUserIDsByPermissionIDPage(t.Context(), 11, 400, 200)
+	if err != nil || len(users) != 1 || users[0] != 402 {
+		t.Fatalf("active direct permission recipients=%v err=%v", users, err)
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
 	}

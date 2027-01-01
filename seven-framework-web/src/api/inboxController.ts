@@ -84,7 +84,8 @@ export interface InboxChangeParams {
 
 export interface InboxStreamCallbacks {
   onHint: (hint: InboxRealtimeHint) => void;
-  onConnected?: () => void;
+  onConnected?: (revision?: string) => void;
+  onAuthorizationChanged?: (revision?: string) => void;
   onHeartbeat?: () => void;
   onError?: (error: Error) => void;
 }
@@ -231,14 +232,15 @@ async function openInboxStreamResponse(url: URL, abortController: AbortControlle
 
 // openInboxChangedStream uses fetch rather than EventSource so the existing
 // bearer-token refresh flow stays intact. The parser accepts only the compact
-// notification.changed payload; no message content is present on this stream.
+// notification.changed payload and content-free authorization invalidations.
 export function openInboxChangedStream(callbacks: InboxStreamCallbacks): InboxStreamHandle {
   const abortController = new AbortController();
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   const done = (async () => {
     const url = new URL(`${BASE}/stream`, window.location.origin);
+    url.searchParams.set('authorizationRevision', '1');
     const response = await openInboxStreamResponse(url, abortController);
-    if (!response.ok || !response.body) {
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.startsWith('text/event-stream')) {
       throw new Error(`消息提醒连接失败: ${response.status}`);
     }
     reader = response.body.getReader();
@@ -317,8 +319,16 @@ function consumeInboxSseChunk(chunk: string, callbacks: InboxStreamCallbacks) {
       data.push(line.slice('data:'.length).trimStart());
     }
   }
-  if (eventType === 'connected') {
-    callbacks.onConnected?.();
+  if (eventType === 'connected' || eventType === 'authorization.changed') {
+    let revision: string | undefined;
+    try {
+      const value: unknown = JSON.parse(data.join('\n'))?.authorizationRevision;
+      if (typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)) revision = value;
+    } catch {
+      // Unversioned or malformed hints must still invalidate the current projections.
+    }
+    const notify = eventType === 'connected' ? callbacks.onConnected : callbacks.onAuthorizationChanged;
+    notify?.(revision);
     return;
   }
   if (eventType === 'heartbeat') {

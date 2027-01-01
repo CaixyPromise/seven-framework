@@ -19,10 +19,12 @@ import {
   type InboxRealtimeHint,
   type InboxUnreadCount,
 } from '@/api/inboxController';
+import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 import { useAuthStore } from '@/store/auth';
 import { useNotificationInboxStore } from '@/store/notificationInbox';
 import {
   acceptInboxRealtimeHint,
+  createAuthorizationRefresh,
   createInboxReconnectDecision,
   shouldApplyReconnectDecision,
 } from '@/components/notification/inboxRealtimeState';
@@ -307,7 +309,26 @@ export default function NotificationRealtimeProvider({ children }: PropsWithChil
     let disposed = false;
     let reconnectTimer: number | null = null;
     let retryDelay = 1000;
+    let refreshTimer: number | undefined;
+    let heartbeatTimeout: number | undefined;
     let stream: ReturnType<typeof openInboxChangedStream> | null = null;
+    const active = () => !disposed && sameActiveAccount(accountKey, streamGeneration);
+    const refresh = createAuthorizationRefresh(async () => {
+      if (!active()) return;
+      await Promise.all([CURRENT_USER_QUERY_KEY, AUTH_MENUS_QUERY_KEY].map((queryKey) =>
+        queryClientRef.current.invalidateQueries({ queryKey, exact: true }, { throwOnError: true }),
+      ));
+    });
+    const refreshAuthorization = (revision?: string) => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        if (!active()) return;
+        void refresh(revision).then(
+          () => { retryDelay = 1000; },
+          () => { if (active()) stream?.close(); },
+        );
+      }, 50);
+    };
 
     const clearReconnect = () => {
       if (reconnectTimer !== null) {
@@ -316,39 +337,59 @@ export default function NotificationRealtimeProvider({ children }: PropsWithChil
       }
     };
     const scheduleReconnect = () => {
-      if (disposed || document.hidden || reconnectTimer !== null) {
+      if (disposed || document.hidden || !navigator.onLine || reconnectTimer !== null) {
         return;
       }
+      // Spread retries after a shared outage while keeping the existing cap.
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
         connect();
-      }, retryDelay);
+      }, retryDelay * (0.75 + Math.random() * 0.25));
       retryDelay = Math.min(retryDelay * 2, 15_000);
     };
     const connect = () => {
-      if (disposed || document.hidden || stream || !sameActiveAccount(accountKey, streamGeneration)) {
+      if (disposed || document.hidden || !navigator.onLine || stream || !sameActiveAccount(accountKey, streamGeneration)) {
         return;
       }
+      // Legacy servers send 20s heartbeats. Versioned streams send one every 5s.
+      let heartbeatLimit = 45_000;
+      const watchHeartbeat = () => {
+        if (stream !== openedStream) return;
+        window.clearTimeout(heartbeatTimeout);
+        heartbeatTimeout = window.setTimeout(() => openedStream.close(), heartbeatLimit);
+      };
       const openedStream = openInboxChangedStream({
-        onConnected: () => {
-          retryDelay = 1000;
+        onConnected: (revision) => {
+          if (stream !== openedStream) return;
+          if (revision) heartbeatLimit = 12_000;
+          watchHeartbeat();
+          refreshAuthorization(revision);
           void recoverMailboxAfterReconnect(streamGeneration);
+        },
+        onHeartbeat: watchHeartbeat,
+        onAuthorizationChanged: (revision) => {
+          if (stream === openedStream) refreshAuthorization(revision);
         },
         onHint: (hint) => handleHint(hint, streamGeneration),
         onError: () => undefined,
       });
       stream = openedStream;
+      watchHeartbeat();
       void openedStream.done.finally(() => {
         if (stream !== openedStream) {
           return;
         }
+        window.clearTimeout(heartbeatTimeout);
         stream = null;
         scheduleReconnect();
       });
     };
     const onVisibilityChange = () => {
-      if (document.hidden) {
+      if (document.hidden || !navigator.onLine) {
         clearReconnect();
+        window.clearTimeout(heartbeatTimeout);
+        window.clearTimeout(refreshTimer);
+        refreshTimer = undefined;
         stream?.close();
         stream = null;
         return;
@@ -357,11 +398,17 @@ export default function NotificationRealtimeProvider({ children }: PropsWithChil
       connect();
     };
 
+    window.addEventListener('offline', onVisibilityChange);
+    window.addEventListener('online', onVisibilityChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
     connect();
     return () => {
       disposed = true;
       clearReconnect();
+      window.clearTimeout(heartbeatTimeout);
+      window.clearTimeout(refreshTimer);
+      window.removeEventListener('offline', onVisibilityChange);
+      window.removeEventListener('online', onVisibilityChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       stream?.close();
     };

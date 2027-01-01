@@ -16,6 +16,10 @@ import (
 )
 
 type Service interface {
+	AlertTasks(context.Context, string) (map[string]obsfacade.TaskProgress, error)
+	Alerts(context.Context) (*obsfacade.AlertCenter, error)
+	UpdateAlert(context.Context, obsfacade.AlertUpdate) (*obsfacade.AlertCenter, error)
+	RefreshMetrics(context.Context, string, string) (*obsfacade.RefreshVO, error)
 	GetOverview(ctx context.Context, platformKey, rangeKey string) (*obsfacade.OverviewVO, error)
 	PageLogs(ctx context.Context, request adminfacade.RuntimeLogQueryDTO) (*adminfacade.PageResult[adminfacade.RuntimeLogLineDTO], error)
 	StreamLogs(ctx context.Context, request adminfacade.RuntimeLogStreamRequestDTO, userID int64) (io.ReadCloser, error)
@@ -27,6 +31,16 @@ type Handler struct {
 
 func NewHandler(service Service) *Handler {
 	return &Handler{service: service}
+}
+
+func (c *Handler) RefreshMetrics(ctx context.Context, r *app.RequestContext) {
+	r.Header("Cache-Control", "no-store")
+	result, err := c.service.RefreshMetrics(ctx, r.Query("instance"), r.Query("range"))
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, result)
 }
 
 func (c *Handler) Overview(ctx context.Context, reqCtx *app.RequestContext) {
@@ -97,4 +111,45 @@ func (c *Handler) LogStream(ctx context.Context, reqCtx *app.RequestContext) {
 			}
 		}
 	}))(ctx, reqCtx)
+}
+
+func (c *Handler) Alerts(ctx context.Context, r *app.RequestContext) {
+	r.Header("Cache-Control", "no-store")
+	data, err := c.service.Alerts(ctx)
+	if data != nil && data.Book != nil && (!securitycontext.HasPermission(r, "system:config:edit") || !securitycontext.HasPermission(r, "system:notification:channel:edit")) {
+		data.Book.Plans = nil
+		data.Book.Policy = nil
+		data.Book.Overrides = nil
+	}
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, data)
+}
+
+func (c *Handler) UpdateAlert(ctx context.Context, r *app.RequestContext) {
+	r.Header("Cache-Control", "no-store")
+	var u obsfacade.AlertUpdate
+	if err := httpx.Bind(r, &u); err != nil {
+		response.Error(r, err)
+		return
+	}
+	u.Actor, _ = securitycontext.CurrentUsername(r)
+	data, err := c.service.UpdateAlert(ctx, u)
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, data)
+}
+
+func (c *Handler) AlertTasks(ctx context.Context, r *app.RequestContext) {
+	r.Header("Cache-Control", "no-store")
+	data, err := c.service.AlertTasks(ctx, r.Param("id"))
+	if err != nil {
+		response.Error(r, err)
+		return
+	}
+	response.Success(r, data)
 }

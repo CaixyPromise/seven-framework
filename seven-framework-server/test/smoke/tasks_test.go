@@ -3,6 +3,7 @@ package smoke
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -174,4 +175,73 @@ func verifyBusinessTasks(t *testing.T, driver, dsn string) {
 	check(t, queue.Run(ctx))
 	assertStatus(failedID, "DEAD")
 	t.Log("business task rollback, isolation, lease recovery, retry and completion verified")
+	verifyDedicatedLease(t, queue, assertStatus)
+}
+
+// Let the first handler return late, after the other queue has naturally
+// reclaimed the row. Never change the database clock or the stored deadline.
+func verifyDedicatedLease(t *testing.T, parent *tasks.Queue, assertStatus func(string, string)) {
+	t.Helper()
+	ctx := t.Context()
+	const name = "smoke.short"
+	a, err := parent.Dedicated(name, 2*time.Second)
+	check(t, err)
+	b, err := parent.Dedicated(name, 2*time.Second)
+	check(t, err)
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	resume := sync.OnceFunc(func() { close(finish) })
+	defer resume()
+	first, err := tasks.Register(a, name, func(run context.Context, _ int) error {
+		deadline, ok := run.Deadline()
+		if !ok || time.Until(deadline) > 2*time.Second {
+			t.Error("unbounded short task")
+		}
+		close(started)
+		<-finish
+		return errors.New("late failure")
+	})
+	check(t, err)
+	id, err := first.Enqueue(ctx, 42)
+	check(t, err)
+	calls := 0
+	_, err = tasks.Register(b, name, func(run context.Context, n int) error {
+		if tasks.ID(run) != id || n != 42 {
+			t.Error("lost task identity on takeover")
+		}
+		calls++
+		return nil
+	})
+	check(t, err)
+	result := make(chan error, 1)
+	go func() { result <- first.RunReady(ctx, id) }()
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("first attempt did not start: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("first claim timed out")
+	}
+	assertStatus(id, "PROCESSING")
+	check(t, b.Run(ctx))
+	if calls != 0 {
+		t.Fatal("stole a live lease")
+	}
+	select {
+	case <-time.After(a.SchedulerLockTTL() + 100*time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	check(t, b.Run(ctx))
+	assertStatus(id, "DONE")
+	resume()
+	if err := <-result; !errors.Is(err, tasks.ErrLeaseLost) {
+		t.Fatalf("late completion was not fenced: %v", err)
+	}
+	check(t, b.Run(ctx))
+	if calls != 1 {
+		t.Fatalf("reclaimed %d times", calls)
+	}
+	assertStatus(id, "DONE")
+	t.Log("dedicated task reclaimed after natural expiry and stale write rejected")
 }

@@ -5,7 +5,6 @@ import { Alert, Modal, Space, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getPostRoleIds, replacePostRoleIds } from '@/api/postRoleController';
 import { RoleSelector } from '@/components/Selectors/RoleSelector';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 
 type ApiIdentifier = string | number;
 
@@ -39,11 +38,7 @@ export function PostRoleAssign({ open, post, onClose }: PostRoleAssignProps) {
     mutationFn: () => replacePostRoleIds(postId!, roleIds),
     onSuccess: async () => {
       message.success('岗位角色已更新');
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['post-role-ids', postId] }),
-        queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: ['post-role-ids', postId] });
       onClose();
     },
     onError: (error: unknown) => {

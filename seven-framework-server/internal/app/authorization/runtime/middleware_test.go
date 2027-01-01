@@ -718,3 +718,90 @@ func int64Value(value any) int64 {
 		return 0
 	}
 }
+
+func TestInternalGroupTokenScope(t *testing.T) {
+	global, token := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	cfg := config.AuthorizationConfig{Internal: config.AuthorizationInternalConfig{
+		Enabled: true, HeaderName: "X-Global-Token", Token: global,
+	}}
+	m := NewMiddleware(cfg, nil, nil, "", "/api")
+	if err := m.BindInternalGroup("site", token, ""); err != nil {
+		t.Fatal(err)
+	}
+	engine := server.Default()
+	engine.Use(m.Handler())
+	for _, path := range []string{"/api/internal/site/v1/resume/view", "/api/internal/site-more/info", "/api/internal/auth/info", "/api/internal/mfa/status"} {
+		engine.POST(path, func(ctx context.Context, c *app.RequestContext) {
+			if securitycontext.Require(c).Source != "internal" || securitycontext.IsLogin(c) {
+				t.Fatal("unexpected caller identity")
+			}
+			response.Success(c, true)
+		})
+	}
+	for _, tc := range []struct {
+		path, header, value string
+		code                int
+	}{
+		{"site/v1/resume/view", "X-Internal-Token", token, errors.CodeSuccess},
+		{"site/v1/resume/view", "X-Internal-Token", "", errors.CodeNotLogin},
+		{"site/v1/resume/view", "X-Internal-Token", global, errors.CodeNotLogin},
+		{"site/v1/resume/view", "X-Global-Token", global, errors.CodeNotLogin},
+		{"site-more/info", "X-Internal-Token", token, errors.CodeNotLogin},
+		{"auth/info", "X-Internal-Token", token, errors.CodeNotLogin},
+		{"mfa/status", "X-Global-Token", token, errors.CodeNotLogin},
+		{"auth/info", "X-Global-Token", global, errors.CodeSuccess},
+	} {
+		resp := ut.PerformRequest(engine.Engine, "POST", "/api/internal/"+tc.path, nil, ut.Header{Key: tc.header, Value: tc.value})
+		assertBusinessCode(t, resp, 200, tc.code)
+	}
+}
+
+func TestInternalGroupRegistration(t *testing.T) {
+	global, token := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	m := NewMiddleware(config.AuthorizationConfig{Internal: config.AuthorizationInternalConfig{Token: global, SignatureEnabled: true}}, nil, nil, "")
+	key := strings.Repeat("c", 32)
+	for _, tc := range []struct{ name, token, key string }{
+		{"", token, key}, {"site/../auth", token, key}, {"site", "", key}, {"site", token[:31], key},
+		{"site", " " + global + " ", key}, {"site", token, ""},
+	} {
+		if m.BindInternalGroup(tc.name, tc.token, tc.key) == nil {
+			t.Fatal("accepted invalid group credentials")
+		}
+	}
+	if err := m.BindInternalGroup("site", token, key); err != nil {
+		t.Fatal(err)
+	}
+	if m.BindInternalGroup("site", strings.Repeat("d", 32), key) == nil || m.BindInternalGroup("other", token, key) == nil {
+		t.Fatal("replaced group or reused token")
+	}
+}
+
+func TestInternalGroupSignatureAndReplay(t *testing.T) {
+	token, key := strings.Repeat("b", 32), strings.Repeat("c", 32)
+	manager := cacheinfra.NewManager("test", nil, cacheinfra.WithPrimitiveLayer("primitive", newMemoryPrimitiveLayer()))
+	m := NewMiddleware(config.AuthorizationConfig{}, manager, nil, "", "/api")
+	if err := m.BindInternalGroup("site", token, key); err != nil {
+		t.Fatal(err)
+	}
+	engine := server.Default()
+	engine.Use(m.Handler())
+	const path = "/internal/site/v1/profile"
+	engine.GET("/api"+path, func(ctx context.Context, c *app.RequestContext) { response.Success(c, true) })
+	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	nonce := "group-test-nonce"
+	signature := signBase64(stringsJoinLines("GET", path, timestamp, nonce, hashHex(""), token), key)
+	for _, tc := range []struct {
+		signature string
+		code      int
+	}{
+		{"", errors.CodeNotLogin}, {"invalid", errors.CodeNotLogin}, {signature, errors.CodeSuccess}, {signature, errors.CodeNotLogin},
+	} {
+		resp := ut.PerformRequest(engine.Engine, "GET", "/api"+path+"?lang=zh", nil,
+			ut.Header{Key: "X-Internal-Token", Value: token},
+			ut.Header{Key: headerInternalTimestamp, Value: timestamp},
+			ut.Header{Key: headerInternalNonce, Value: nonce},
+			ut.Header{Key: headerInternalSignature, Value: tc.signature},
+		)
+		assertBusinessCode(t, resp, 200, tc.code)
+	}
+}

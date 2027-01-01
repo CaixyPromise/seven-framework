@@ -8,5 +8,5 @@ type DeliveryOverview struct {
 }
 
 func (d Delivery) CanRetryMail() bool {
-	return d.ChannelType == ChannelTypeEmail && d.ExternalTargetID == nil && d.SceneCode != SceneChallengeOTP && d.ContentTier != DeliveryContentTierSecretEphemeral && d.Status == DeliveryStatusFailed && d.LastError == "SMTP_TEMPORARY"
+	return d.ChannelType == ChannelTypeEmail && (d.ExternalTargetID == nil || d.NotificationID != nil && d.TemplateCode == "semantic-external") && d.SceneCode != SceneChallengeOTP && d.ContentTier != DeliveryContentTierSecretEphemeral && d.Status == DeliveryStatusFailed && d.LastError == "SMTP_TEMPORARY"
 }

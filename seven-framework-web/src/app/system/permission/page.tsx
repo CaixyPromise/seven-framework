@@ -5,7 +5,7 @@ import { Button, Modal, message, Popconfirm, Space, Tag } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import {
   listPermissions,
   createPermission,
@@ -15,12 +15,10 @@ import {
 } from '@/api/sysMenuController';
 import { PermissionForm } from './components/PermissionForm';
 import type { PermissionFormRef } from './components/PermissionForm';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 import { usePermissionFlags } from '@/hooks/auth';
 import { PERMISSION_PERMISSIONS } from '@/lib/auth/permissionCodes';
 
 export default function PermissionManagementPage() {
-  const queryClient = useQueryClient();
   const { canCreatePermission, canEditPermission, canDeletePermission } = usePermissionFlags({
     canCreatePermission: PERMISSION_PERMISSIONS.ADD,
     canEditPermission: PERMISSION_PERMISSIONS.EDIT,
@@ -31,10 +29,6 @@ export default function PermissionManagementPage() {
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [currentPermission, setCurrentPermission] = useState<API.PermissionVO | undefined>();
-  const invalidateAuthAuthorization = () => {
-    void queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
-  };
   const reloadPermissionTable = () => {
     try {
       void actionRef.current?.reload?.();
@@ -47,7 +41,6 @@ export default function PermissionManagementPage() {
     mutationFn: (body: Parameters<typeof createPermission>[0]) => createPermission(body),
     onSuccess: () => {
       message.success('权限创建成功');
-      invalidateAuthAuthorization();
       setModalVisible(false);
       setCurrentPermission(undefined);
       formRef.current?.resetFields();
@@ -63,7 +56,6 @@ export default function PermissionManagementPage() {
       updatePermission({ permissionId: id }, values),
     onSuccess: () => {
       message.success('权限更新成功');
-      invalidateAuthAuthorization();
       setModalVisible(false);
       setCurrentPermission(undefined);
       formRef.current?.resetFields();
@@ -78,7 +70,6 @@ export default function PermissionManagementPage() {
     mutationFn: (params: Parameters<typeof deletePermission>[0]) => deletePermission(params),
     onSuccess: () => {
       message.success('权限删除成功');
-      invalidateAuthAuthorization();
       reloadPermissionTable();
     },
     onError: error => {

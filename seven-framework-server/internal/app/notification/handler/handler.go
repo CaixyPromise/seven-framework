@@ -17,6 +17,7 @@ import (
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/notification/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/response"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/observability/metrics"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/securitycontext"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/stepup"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
@@ -24,18 +25,25 @@ import (
 	"github.com/cloudwego/hertz/pkg/common/adaptor"
 )
 
+func (h *Handler) BindAuthorizationChanges(subscribe func(int64) (<-chan struct{}, func())) {
+	h.authorizationChanges = subscribe
+}
+
+func (h *Handler) BindRefreshMetrics(r *metrics.Refresh) { h.refresh = r }
+
 type Handler struct {
-	service             *notificationapp.Service
-	auth                authorizationfacade.AuthFacade
-	diagnosticTransport DiagnosticTransportPolicy
+	refresh              *metrics.Refresh
+	authorizationChanges func(int64) (<-chan struct{}, func())
+	service              *notificationapp.Service
+	auth                 authorizationfacade.AuthFacade
+	diagnosticTransport  DiagnosticTransportPolicy
 }
 
 func NewHandler(service *notificationapp.Service) *Handler {
 	return &Handler{service: service}
 }
 
-// BindAuthorization supplies the cross-module facade used only to issue or
-// consume a fresh, single-use step-up proof for a diagnostic-content read.
+// BindAuthorization supplies diagnostic step-up and optional stream revision reads.
 func (h *Handler) BindAuthorization(auth authorizationfacade.AuthFacade) {
 	if h != nil {
 		h.auth = auth
@@ -659,6 +667,26 @@ func (h *Handler) ListInboxChanges(ctx context.Context, reqCtx *app.RequestConte
 	write(reqCtx, result, err)
 }
 
+type authorizationHint struct {
+	Revision string `json:"authorizationRevision,omitempty"`
+}
+
+// A missing revision asks the client to revalidate unconditionally. Never send
+// user data or an event ID, and never reuse an earlier value on read failure.
+func (h *Handler) authorizationHint(ctx context.Context, userID int64, versioned bool) authorizationHint {
+	reader, ok := h.auth.(authorizationfacade.RealtimeRevisionReader)
+	if !versioned || !ok {
+		return authorizationHint{}
+	}
+	read, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	revision, err := reader.RealtimeRevision(read, userID)
+	if err != nil {
+		return authorizationHint{}
+	}
+	return authorizationHint{Revision: revision}
+}
+
 // StreamInbox emits content-free mailbox hints for the authenticated user. It
 // deliberately does not read or render preview, list or detail data.
 func (h *Handler) StreamInbox(ctx context.Context, reqCtx *app.RequestContext) {
@@ -667,9 +695,19 @@ func (h *Handler) StreamInbox(ctx context.Context, reqCtx *app.RequestContext) {
 		response.Error(reqCtx, err)
 		return
 	}
+	versioned := reqCtx.Query("authorizationRevision") == "1"
 	events, stop := h.service.SubscribeInboxChanges(userID)
 	adaptor.HertzHandler(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		defer stop()
+		var changes <-chan struct{}
+		admission, _ := ctx.Value(admissionKey{}).(*streamAdmission)
+		if admission != nil && admission.userID == userID && admission.changes != nil {
+			changes = admission.changes
+		} else if h.authorizationChanges != nil {
+			events, unsubscribe := h.authorizationChanges(userID)
+			defer unsubscribe()
+			changes = events
+		}
 		flusher, ok := writer.(http.Flusher)
 		if !ok {
 			http.Error(writer, "streaming unsupported", http.StatusInternalServerError)
@@ -679,18 +717,40 @@ func (h *Handler) StreamInbox(ctx context.Context, reqCtx *app.RequestContext) {
 		writer.Header().Set("Cache-Control", "no-cache")
 		writer.Header().Set("Connection", "keep-alive")
 		writer.Header().Set("X-Accel-Buffering", "no")
+		var initial authorizationHint
+		if admission != nil && admission.userID == userID && admission.handshake.Revision != "" {
+			initial.Revision = admission.handshake.Revision
+		} else {
+			initial = h.authorizationHint(request.Context(), userID, versioned)
+		}
+		if admission != nil {
+			admission.release()
+		}
 		writer.WriteHeader(http.StatusOK)
-		if err := writeInboxSSEEvent(writer, "connected", map[string]any{}); err != nil {
+		if err := writeInboxSSEEvent(writer, "connected", initial); err != nil {
 			return
 		}
 		flusher.Flush()
 
-		heartbeat := time.NewTicker(20 * time.Second)
+		interval := 20 * time.Second
+		if versioned {
+			interval = 5 * time.Second
+		}
+		heartbeat := time.NewTicker(interval)
 		defer heartbeat.Stop()
 		for {
 			select {
 			case <-request.Context().Done():
 				return
+			case <-changes:
+				hint, err := h.changedHint(request.Context(), admission, userID, versioned)
+				if err != nil {
+					return
+				}
+				if err := writeInboxSSEEvent(writer, "authorization.changed", hint); err != nil {
+					return
+				}
+				flusher.Flush()
 			case intent, ok := <-events:
 				if !ok {
 					events = nil
