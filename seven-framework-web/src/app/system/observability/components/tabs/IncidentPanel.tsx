@@ -365,6 +365,7 @@ export function IncidentPanel({
       {id && (
         <Drawer
           open
+          rootClassName="inc-detail-drawer"
           size={600}
           title={x ? labels[x.rule.metric][0] + ' · 事件详情' : '事件详情'}
           onClose={() => open()}

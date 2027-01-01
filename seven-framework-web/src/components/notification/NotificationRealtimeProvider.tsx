@@ -129,6 +129,7 @@ export default function NotificationRealtimeProvider({ children }: PropsWithChil
     promptKeyRef.current = key;
     notificationApiRef.current.open({
       key,
+      className: 'inbox-unread-prompt',
       title: kind === 'new' ? '你有新的未读消息' : `你有 ${unreadCount ?? 0} 条未读消息`,
       description: '查看消息中心',
       duration: 6,

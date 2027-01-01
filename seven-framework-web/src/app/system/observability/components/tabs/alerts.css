@@ -256,6 +256,10 @@
     grid-area: 1/3/3/4;
   }
 }
+/* Keep the incident header and close button clear while the drawer is open. */
+body:has(.inc-detail-drawer) .inbox-unread-prompt {
+  display: none;
+}
 .inc-content {
   line-height: 1.65;
   overflow-wrap: anywhere;
