@@ -46,9 +46,11 @@ const state = (x: Incident) =>
       ? '已确认'
       : x.escalated
         ? '已升级'
-        : !x.announced
+        : x.waitingForSilence
           ? '静默中'
-          : '待确认';
+          : !x.announced
+            ? '等待邮件汇总'
+            : '待确认';
 const color = (x: Incident) =>
   x.closed
     ? x.reason === '指标已恢复'

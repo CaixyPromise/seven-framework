@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +14,7 @@ import (
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/observability/facade"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/refreshmetrics"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xcontext"
 )
 
 type AlertRecords interface {
@@ -139,51 +138,13 @@ func (s *Service) updatePolicy(ctx context.Context, b *domain.AlertBook, u facad
 	} else if err := p.Normalize(); err != nil {
 		return apperrors.Params(err.Error())
 	}
-	matched := u.Metric == ""
-	for _, m := range b.Monitors {
-		k := m.Rule.Metric
-		if u.Metric == k || u.Metric == "" && b.Overrides[k] == nil {
-			matched = true
-			if !p.Accepts(m.Rule) {
-				return apperrors.Params("请保留「" + m.Rule.Title() + "」已启用的通知渠道，或先调整规则")
-			}
-		}
-	}
-	if !matched {
-		return apperrors.Params("未知告警指标")
+	if err := b.CheckPolicy(u.Metric, p); err != nil {
+		return apperrors.Params(err.Error())
 	}
 	if err := s.alerts.validate(ctx, p); err != nil {
 		return err
 	}
-	if u.Inherit {
-		if b.Overrides[u.Metric] != nil {
-			delete(b.Overrides, u.Metric)
-			b.Version++
-		}
-		return nil
-	}
-	old := b.Delivery(u.Metric)
-	if old != nil && reflect.DeepEqual(old.Policy, p) {
-		return nil
-	}
-	b.Version++
-	if old != nil {
-		prev := *old.Policy
-		prev.DigestSeconds = p.DigestSeconds
-		if reflect.DeepEqual(&prev, p) {
-			old.Policy.DigestSeconds = p.DigestSeconds
-			return nil
-		}
-	}
-	if u.Metric == "" {
-		b.Policy = p
-		b.RoutingRevision++
-		b.Pending = nil
-		b.NextEmail = time.Time{}
-	} else {
-		b.Pending = slices.DeleteFunc(b.Pending, func(e domain.AlertEvent) bool { return e.Metric == u.Metric })
-		b.Overrides[u.Metric] = &domain.Delivery{Policy: p, RoutingRevision: b.Version}
-	}
+	b.SetPolicy(u.Metric, p, u.Inherit)
 	return nil
 }
 
@@ -308,8 +269,12 @@ func (s *Service) DispatchAlert(ctx context.Context, b domain.AlertBatch) error 
 	if route == nil || route.RoutingRevision != b.RoutingRevision || !route.Policy.Supports(b.Channel) {
 		return nil
 	}
-	if !c.Book.Filter(&b, time.Now().UTC()) {
+	now := time.Now().UTC()
+	if !c.Book.Filter(&b, now) {
 		return nil
+	}
+	if c.Book.EscalationNeedsSample(b, now) {
+		return errors.New("升级通知等待最新异常采样")
 	}
 	r, kind := destination(route.Policy, b.Channel)
 	if err := s.alerts.Validator.ValidateDestinations(ctx, r, kind); err != nil {

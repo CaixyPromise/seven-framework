@@ -352,6 +352,18 @@ func (b *AlertBook) Evaluate(now time.Time, samples map[string][]refreshmetrics.
 			batches = append(batches, d.collect(now, key, groups[key])...)
 		}
 	}
+	// The book and these Outbox batches commit together. An event waiting
+	// for an email digest has no task yet and must not start escalation.
+	for _, batch := range batches {
+		if batch.Escalating() {
+			continue
+		}
+		for _, item := range batch.Items {
+			if x := b.Incidents[item.ID]; x != nil && !item.Recovery && x.Announced == nil {
+				x.Announced = &now
+			}
+		}
+	}
 	return batches
 }
 

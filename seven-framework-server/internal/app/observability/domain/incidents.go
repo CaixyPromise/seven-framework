@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -27,18 +28,20 @@ type ResponsePlan struct {
 }
 
 type Incident struct {
-	ID        string            `json:"id"`
-	Rule      Rule              `json:"rule"`
-	Opened    time.Time         `json:"opened"`
-	Announced *time.Time        `json:"announced,omitempty"`
-	Ack       *time.Time        `json:"ack,omitempty"`
-	By        string            `json:"by,omitempty"`
-	Escalated *time.Time        `json:"escalated,omitempty"`
-	Closed    *time.Time        `json:"closed,omitempty"`
-	Reason    string            `json:"reason,omitempty"`
-	Nodes     map[string]Breach `json:"nodes"`
-	History   []Step            `json:"history"`
-	Tasks     []TaskRef         `json:"tasks,omitempty"`
+	ID        string     `json:"id"`
+	Rule      Rule       `json:"rule"`
+	Opened    time.Time  `json:"opened"`
+	Announced *time.Time `json:"announced,omitempty"`
+	// Only a silent opening is eligible for a reminder when silence ends.
+	WaitingForSilence bool              `json:"waitingForSilence,omitempty"`
+	Ack               *time.Time        `json:"ack,omitempty"`
+	By                string            `json:"by,omitempty"`
+	Escalated         *time.Time        `json:"escalated,omitempty"`
+	Closed            *time.Time        `json:"closed,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	Nodes             map[string]Breach `json:"nodes"`
+	History           []Step            `json:"history"`
+	Tasks             []TaskRef         `json:"tasks,omitempty"`
 }
 
 type Step struct {
@@ -88,6 +91,31 @@ func (b *AlertBook) Quiet(metric string, now time.Time) bool {
 	return b.Plans[metric].Quiet.Active(now)
 }
 
+func (m *Monitor) freshBreach(now time.Time) bool {
+	for _, node := range m.Nodes {
+		if node.Firing && now.Sub(node.Last) < 10*time.Second {
+			return true
+		}
+	}
+	return false
+}
+
+// Escalations can be queued for longer than a sampling window. Use the
+// current monitor, never the immutable snapshot from the incident opening.
+func (b *AlertBook) EscalationNeedsSample(batch AlertBatch, now time.Time) bool {
+	if !batch.Escalating() {
+		return false
+	}
+	for _, item := range batch.Items {
+		if !slices.ContainsFunc(b.Monitors, func(m Monitor) bool {
+			return m.Rule.Metric == item.Metric && m.IncidentID == item.ID && m.freshBreach(now)
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
 const escalationPrefix = "escalate:"
 
 func (b *AlertBook) evaluateIncident(m *Monitor, now time.Time) (*AlertEvent, []AlertBatch) {
@@ -95,9 +123,8 @@ func (b *AlertBook) evaluateIncident(m *Monitor, now time.Time) (*AlertEvent, []
 	metric := r.Metric
 	plan := b.Plans[metric]
 	silent := plan.Quiet.Active(now)
-	fresh, expired := false, false
+	expired := false
 	for _, n := range m.Nodes {
-		fresh = fresh || n.Firing && now.Sub(n.Last) < 10*time.Second
 		expired = expired || n.Firing && now.Sub(n.Last) > 24*time.Hour
 	}
 	x := b.Incidents[m.IncidentID]
@@ -111,7 +138,7 @@ func (b *AlertBook) evaluateIncident(m *Monitor, now time.Time) (*AlertEvent, []
 			b.closeIncident(m, now, reason)
 			if e != nil {
 				e.IncidentID = x.ID
-				e.Silent = silent || x.Announced == nil
+				e.Silent = silent || x.WaitingForSilence
 			}
 		}
 		if e != nil {
@@ -139,17 +166,22 @@ func (b *AlertBook) evaluateIncident(m *Monitor, now time.Time) (*AlertEvent, []
 		x.record(now, e.Text)
 		b.remember(*e)
 		if silent {
+			x.WaitingForSilence = true
 			x.record(now, "静默期间触发，暂不通知")
 			return nil, nil
 		}
-		x.Announced = &now
 		return e, nil
 	}
+	// A quiet period discards unsent digest entries. Re-evaluate the opening
+	// from fresh samples after silence instead of escalating a discarded email.
+	if silent && x != nil && x.Announced == nil {
+		x.WaitingForSilence = true
+	}
 	// Legacy open incidents have already sent their first notification.
-	if x == nil || silent || !fresh || x.Ack != nil {
+	if x == nil || silent || !m.freshBreach(now) || x.Ack != nil {
 		return nil, nil
 	}
-	if x.Announced == nil {
+	if x.WaitingForSilence {
 		// Rebuild the message with fresh measurements, without bypassing the next cooldown.
 		copy := *m
 		copy.Notified = false
@@ -160,12 +192,12 @@ func (b *AlertBook) evaluateIncident(m *Monitor, now time.Time) (*AlertEvent, []
 		}
 		e.IncidentID = x.ID
 		e.Text = "静默结束，异常仍在持续 · " + e.Text
-		x.Announced = &now
+		x.WaitingForSilence = false
 		x.record(now, e.Text)
 		m.Until = copy.Until
 		return e, nil
 	}
-	if x.Escalated != nil || plan.Delay <= 0 || plan.Escalation == nil || now.Sub(*x.Announced) < time.Duration(plan.Delay)*time.Second {
+	if x.Announced == nil || x.Escalated != nil || plan.Delay <= 0 || plan.Escalation == nil || now.Sub(*x.Announced) < time.Duration(plan.Delay)*time.Second {
 		return nil, nil
 	}
 	x.Escalated = &now
@@ -220,6 +252,32 @@ func (b *AlertBook) Link(batch AlertBatch, id, trace string, now time.Time) {
 	}
 }
 
+func (b *AlertBook) acceptsItem(batch *AlertBatch, item BatchItem, now time.Time) bool {
+	if b.Quiet(item.Metric, now) {
+		return false
+	}
+	if batch.Escalating() {
+		x := b.Incidents[item.ID]
+		return x != nil && x.Ack == nil && x.Closed == nil && batch.Route == escalationPrefix+item.Metric
+	}
+	// An override changes just one rule without advancing the default route's revision.
+	route := ""
+	if b.Overrides[item.Metric] != nil {
+		route = item.Metric
+	}
+	if batch.Route != route {
+		return false
+	}
+	for _, m := range b.Monitors {
+		r := m.Rule
+		if r.Metric == item.Metric && r.Enabled && (!item.Recovery || r.Recovery) {
+			return batch.Channel == "inbox" && r.Inbox || batch.Channel == "email" && r.Email ||
+				batch.Channel == "feishu" && r.Feishu || batch.Channel == "wecom" && r.Wecom
+		}
+	}
+	return false
+}
+
 // Recheck queued deliveries without dropping other rules in the same digest.
 // Each item corresponds to one line between optional header and footer lines.
 func (b *AlertBook) Filter(batch *AlertBatch, now time.Time) bool {
@@ -237,14 +295,8 @@ func (b *AlertBook) Filter(batch *AlertBatch, now time.Time) bool {
 	out := lines[:start]
 	keep := batch.Items[:0]
 	for i, item := range batch.Items {
-		if b.Quiet(item.Metric, now) {
+		if !b.acceptsItem(batch, item, now) {
 			continue
-		}
-		if batch.Escalating() {
-			x := b.Incidents[item.ID]
-			if x == nil || x.Ack != nil || x.Closed != nil {
-				continue
-			}
 		}
 		out = append(out, lines[start+i])
 		keep = append(keep, item)
@@ -254,8 +306,44 @@ func (b *AlertBook) Filter(batch *AlertBatch, now time.Time) bool {
 	return len(keep) > 0
 }
 
-func (b *AlertBook) RecordPlanChange(metric string, now time.Time, actor, kind string) {
-	p := b.Plans[metric]
+func (p *ResponsePlan) Change(kind, metric string, quiet *Silence, delay int, escalation *Policy, now time.Time) error {
+	if titles[metric] == "" {
+		return errors.New("未知告警指标")
+	}
+	switch kind {
+	case "silence":
+		if q := quiet; q != nil && (q.Start.IsZero() || !q.Start.Before(q.End) || !now.Before(q.End) || q.End.Sub(q.Start) > 30*24*time.Hour) {
+			return errors.New("请选择未结束且不超过 30 天的静默时段")
+		}
+		p.Quiet = quiet
+	case "escalation":
+		if delay == 0 && escalation == nil {
+			p.Delay, p.Escalation = 0, nil
+			return nil
+		}
+		if delay < 5 || delay > 86400 || delay%5 != 0 || escalation == nil {
+			return errors.New("升级等待应为 5 秒至 24 小时，按 5 秒递增")
+		}
+		escalation.DigestSeconds = 60
+		if err := escalation.Normalize(); err != nil {
+			return err
+		}
+		if !escalation.Supports("inbox") && !escalation.Supports("email") && !escalation.Supports("feishu") && !escalation.Supports("wecom") {
+			return errors.New("请指定升级接收人")
+		}
+		p.Delay, p.Escalation = delay, escalation
+	default:
+		return errors.New("未知告警操作")
+	}
+	return nil
+}
+
+func (b *AlertBook) ApplyPlan(metric string, p ResponsePlan, now time.Time, actor, kind string) {
+	b.Version++
+	if kind == "escalation" {
+		p.Revision = b.Version
+	}
+	b.Plans[metric] = p
 	text := "已关闭升级通知"
 	if kind == "silence" {
 		text = "已取消静默"

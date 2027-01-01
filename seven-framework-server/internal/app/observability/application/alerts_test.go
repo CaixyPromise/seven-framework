@@ -105,6 +105,44 @@ func TestChangedPolicyDiscardsStaleDispatch(t *testing.T) {
 
 type policyValidator struct{}
 
+type publishedAlerts struct{ count int }
+
+func (p *publishedAlerts) Publish(context.Context, notify.PublishRequest) (*notify.PublishReceipt, error) {
+	p.count++
+	return &notify.PublishReceipt{}, nil
+}
+
+func TestEscalationRetryRequiresLiveIncidentAndFreshBreach(t *testing.T) {
+	ctx := t.Context()
+	rows, notices := &alertRows{}, &publishedAlerts{}
+	s := &Service{alerts: &Alerts{Records: rows, Notifications: notices, Validator: policyValidator{}}}
+	b := domain.DefaultAlerts()
+	b.Upgrade()
+	now := time.Now().UTC()
+	m := &b.Monitors[0]
+	m.Rule.Enabled = true
+	m.IncidentID = "incident"
+	b.Incidents = map[string]*domain.Incident{"incident": {ID: "incident", Rule: m.Rule, Escalated: &now}}
+	b.Plans[m.Rule.Metric] = domain.ResponsePlan{Delay: 5, Escalation: &domain.Policy{Users: []string{"7"}}}
+	batch := domain.AlertBatch{Route: "escalate:" + m.Rule.Metric, Channel: "inbox", Content: "alert",
+		Items: []domain.BatchItem{{ID: m.IncidentID, Metric: m.Rule.Metric}}}
+	m.Nodes["node"] = domain.Breach{Firing: true, Last: now.Add(-time.Minute)}
+	check := func(rev int, retry bool, want int) {
+		t.Helper()
+		if err := rows.Write(ctx, rev, &b); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DispatchAlert(ctx, batch); (err != nil) != retry || notices.count != want {
+			t.Fatalf("retry, deliveries: %v, %d", err, notices.count)
+		}
+	}
+	check(0, true, 0)
+	m.Nodes["node"] = domain.Breach{Firing: true, Last: now}
+	check(1, false, 1)
+	b.Incidents["incident"].Acknowledge(now, "owner")
+	check(2, false, 1)
+}
+
 func (policyValidator) ValidateDestinations(context.Context, notify.PublishRequest, string) error {
 	return nil
 }

@@ -45,42 +45,15 @@ func (s *Service) respond(ctx context.Context, b *domain.AlertBook, u facade.Ale
 		}
 		return x.Acknowledge(now, u.Actor), nil
 	}
-	if (domain.Rule{Metric: u.Metric}).Title() == "" {
-		return false, apperrors.Params("未知告警指标")
-	}
 	plan := b.Plans[u.Metric]
-	switch a.Kind {
-	case "silence":
-		if q := a.Quiet; q != nil && (q.Start.IsZero() || !q.Start.Before(q.End) || !now.Before(q.End) || q.End.Sub(q.Start) > 30*24*time.Hour) {
-			return false, apperrors.Params("请选择未结束且不超过 30 天的静默时段")
-		}
-		plan.Quiet = a.Quiet
-	case "escalation":
-		if a.Delay == 0 && a.Escalation == nil {
-			plan.Delay, plan.Escalation = 0, nil
-		} else {
-			p := a.Escalation
-			if a.Delay < 5 || a.Delay > 86400 || a.Delay%5 != 0 || p == nil {
-				return false, apperrors.Params("升级等待应为 5 秒至 24 小时，按 5 秒递增")
-			}
-			p.DigestSeconds = 60
-			if err := p.Normalize(); err != nil {
-				return false, apperrors.Params(err.Error())
-			}
-			if !p.Supports("inbox") && !p.Supports("email") && !p.Supports("feishu") && !p.Supports("wecom") {
-				return false, apperrors.Params("请指定升级接收人")
-			}
-			if err := s.alerts.validate(ctx, p); err != nil {
-				return false, err
-			}
-			plan.Delay, plan.Escalation = a.Delay, p
-		}
-		plan.Revision = b.Version + 1
-	default:
-		return false, apperrors.Params("未知告警操作")
+	if err := plan.Change(a.Kind, u.Metric, a.Quiet, a.Delay, a.Escalation, now); err != nil {
+		return false, apperrors.Params(err.Error())
 	}
-	b.Version++
-	b.Plans[u.Metric] = plan
-	b.RecordPlanChange(u.Metric, now, u.Actor, a.Kind)
+	if a.Kind == "escalation" && plan.Escalation != nil {
+		if err := s.alerts.validate(ctx, plan.Escalation); err != nil {
+			return false, err
+		}
+	}
+	b.ApplyPlan(u.Metric, plan, now, u.Actor, a.Kind)
 	return true, nil
 }

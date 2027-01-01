@@ -2,9 +2,11 @@ package domain
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var ErrAlertConflict = errors.New("alert state changed")
@@ -109,4 +111,55 @@ func (p *Policy) Normalize() error {
 		}
 	}
 	return nil
+}
+
+// CheckPolicy preserves every enabled channel affected by this change.
+func (b *AlertBook) CheckPolicy(metric string, p *Policy) error {
+	matched := metric == ""
+	for _, m := range b.Monitors {
+		k := m.Rule.Metric
+		if metric == k || metric == "" && b.Overrides[k] == nil {
+			matched = true
+			if !p.Accepts(m.Rule) {
+				return errors.New("请保留「" + m.Rule.Title() + "」已启用的通知渠道，或先调整规则")
+			}
+		}
+	}
+	if !matched {
+		return errors.New("未知告警指标")
+	}
+	return nil
+}
+
+// SetPolicy invalidates pending work only when its recipients have changed.
+func (b *AlertBook) SetPolicy(metric string, p *Policy, inherit bool) {
+	if inherit {
+		if b.Overrides[metric] != nil {
+			delete(b.Overrides, metric)
+			b.Version++
+		}
+		return
+	}
+	old := b.Delivery(metric)
+	if old != nil && reflect.DeepEqual(old.Policy, p) {
+		return
+	}
+	b.Version++
+	if old != nil {
+		prev := *old.Policy
+		prev.DigestSeconds = p.DigestSeconds
+		if reflect.DeepEqual(&prev, p) {
+			old.Policy.DigestSeconds = p.DigestSeconds
+			return
+		}
+	}
+	if metric == "" {
+		b.Policy = p
+		b.RoutingRevision++
+		b.Pending = nil
+		b.NextEmail = time.Time{}
+	} else {
+		b.Pending = slices.DeleteFunc(b.Pending, func(e AlertEvent) bool { return e.Metric == metric })
+		b.Overrides[metric] = &Delivery{Policy: p, RoutingRevision: b.Version}
+	}
 }

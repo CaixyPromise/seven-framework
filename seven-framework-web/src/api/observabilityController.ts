@@ -356,6 +356,7 @@ export interface Incident {
   rule: AlertRule;
   opened: string;
   announced?: string;
+  waitingForSilence?: boolean;
   ack?: string;
   by?: string;
   escalated?: string;
