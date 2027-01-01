@@ -2,6 +2,34 @@ package facade
 
 import "context"
 
+const (
+	CurrentUserPath  = "/auth/me"
+	CurrentMenusPath = "/auth/menus"
+)
+
+// RealtimeHandshake is scoped to one authenticated stream request. Subscribe
+// before opening the snapshot so a concurrent commit cannot fall in the gap.
+type RealtimeHandshake struct {
+	Subscribe func(context.Context, int64) error
+	Revision  string
+}
+
+type handshakeKey struct{}
+
+func WithRealtimeHandshake(ctx context.Context, h *RealtimeHandshake) context.Context {
+	return context.WithValue(ctx, handshakeKey{}, h)
+}
+
+func HandshakeFromContext(ctx context.Context) *RealtimeHandshake {
+	h, _ := ctx.Value(handshakeKey{}).(*RealtimeHandshake)
+	return h
+}
+
+// RealtimeRevisionReader returns an opaque equality token, never a grant.
+type RealtimeRevisionReader interface {
+	RealtimeRevision(ctx context.Context, userID int64) (string, error)
+}
+
 type AuthFacade interface {
 	GetLoginUser(ctx context.Context, request RequestScope) (*UserVO, error)
 	GetLoginUserPermitNull(ctx context.Context, request RequestScope) (*UserVO, error)

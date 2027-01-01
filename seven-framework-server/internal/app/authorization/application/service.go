@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -138,28 +139,53 @@ type Repository interface {
 }
 
 type Service struct {
-	cfg           config.AuthorizationConfig
-	cache         cacheinfra.Manager
-	transactor    store.Transactor
-	repository    Repository
-	domain        *domain.Service
-	idGen         *xid.Generator
-	ssoTokens     ssofacade.TokenFacade
-	ssoSessions   ssofacade.SessionFacade
-	challenges    challengefacade.ChallengeInternalFacade
-	proof         challengefacade.ProofTokenVerifier
-	features      features.Set
-	configScopes  authorizationfacade.RoleGrantConfigScopePort
-	invalidations cachegovernancefacade.InvalidationRegistrar
+	authorizationChanged authorizationfacade.StageAuthorization
+	cfg                  config.AuthorizationConfig
+	cache                cacheinfra.Manager
+	transactor           store.Transactor
+	repository           Repository
+	domain               *domain.Service
+	idGen                *xid.Generator
+	ssoTokens            ssofacade.TokenFacade
+	ssoSessions          ssofacade.SessionFacade
+	challenges           challengefacade.ChallengeInternalFacade
+	proof                challengefacade.ProofTokenVerifier
+	features             features.Set
+	configScopes         authorizationfacade.RoleGrantConfigScopePort
+	invalidations        cachegovernancefacade.InvalidationRegistrar
 }
 
 type authorizationReadSnapshotContextKey struct{}
+
+// Only the matched self-service GET owns this projection. Never cache a
+// response across requests or bind a session to a cached authorization object.
+type currentReadKey struct{}
+type currentRead struct {
+	wantMenus bool
+	userID    int64
+	profile   *authorizationfacade.UserVO
+	menus     []authorizationfacade.MenuTreeNodeVO
+}
+
+func WithCurrentUserRead(ctx context.Context, menus bool) context.Context {
+	return context.WithValue(ctx, currentReadKey{}, &currentRead{wantMenus: menus})
+}
+
+func currentReadFrom(ctx context.Context) *currentRead {
+	read, _ := ctx.Value(currentReadKey{}).(*currentRead)
+	return read
+}
 
 // BindRoleGrantConfigScopes binds the config module to the authorization-owned role grant policy.
 func (s *Service) BindRoleGrantConfigScopes(port authorizationfacade.RoleGrantConfigScopePort) {
 	if s != nil {
 		s.configScopes = port
 	}
+}
+
+// BindAuthorizationChanged binds the transactional notification writer.
+func (s *Service) BindAuthorizationChanged(notify authorizationfacade.StageAuthorization) {
+	s.authorizationChanged = notify
 }
 
 // BindCacheInvalidations installs the governed, durable cache invalidation
@@ -240,14 +266,33 @@ func (s *Service) BuildUserContext(ctx context.Context, userID int64, sessionID 
 			return nil, apperrors.System("授权上下文一致性快照能力未配置")
 		}
 		var userContext *securitycontext.UserContext
+		if stream := authorizationfacade.HandshakeFromContext(ctx); stream != nil && stream.Subscribe != nil && stream.Revision == "" {
+			if err := stream.Subscribe(ctx, userID); err != nil {
+				return nil, err
+			}
+			user, revision, err := s.realtimeSnapshot(ctx, userID)
+			if err != nil {
+				return nil, err
+			}
+			stream.Revision = revision
+			return withAuthorizationSession(user, sessionID, issuedAt, expiresAt, source), nil
+		}
+		read := currentReadFrom(ctx)
+		var pending *currentRead
+		if read != nil {
+			pending = &currentRead{wantMenus: read.wantMenus}
+		}
 		err := snapshotter.WithinReadOnlySnapshot(ctx, func(snapshotCtx context.Context) error {
 			snapshotCtx = context.WithValue(snapshotCtx, authorizationReadSnapshotContextKey{}, true)
 			var loadErr error
-			userContext, loadErr = s.loadAuthorizationContextSnapshot(snapshotCtx, userID)
+			userContext, loadErr = s.loadAuthorizationContextSnapshot(s.withRoleSnapshot(snapshotCtx, userID), userID, pending)
 			return loadErr
 		})
 		if err != nil {
 			return nil, err
+		}
+		if pending != nil {
+			*read = *pending
 		}
 		return withAuthorizationSession(userContext, sessionID, issuedAt, expiresAt, source), nil
 	}
@@ -258,10 +303,20 @@ func (s *Service) BuildUserContext(ctx context.Context, userID int64, sessionID 
 // read-only snapshot. A currently active temporary grant makes this request
 // source-only: authorization may never outlive the grant's expiry through a
 // cache TTL.
-func (s *Service) loadAuthorizationContextSnapshot(ctx context.Context, userID int64) (*securitycontext.UserContext, error) {
+func (s *Service) loadAuthorizationContextSnapshot(ctx context.Context, userID int64, read *currentRead) (*securitycontext.UserContext, error) {
 	governed, request, enabled := s.authorizationContextCacheRequest(userID)
 	if !enabled {
-		return s.buildAuthorizationContextSource(ctx, userID)
+		// Collect the matched response from the same source snapshot.
+		// Governed reads below retain both independent cache preflights.
+		user, err := s.readAuthorizationSource(ctx, userID, nil, read)
+		if err != nil || read == nil {
+			return user, err
+		}
+		read.userID = userID
+		if read.wantMenus {
+			read.menus, err = s.readMenuTree(ctx, userID)
+		}
+		return user, err
 	}
 	var cached securitycontext.UserContext
 	_, err := governed.GetOrLoadClassifiedWithPreflight(ctx, request, &cached, func(preflightCtx context.Context) (bool, error) {
@@ -286,7 +341,74 @@ func (s *Service) loadAuthorizationContextSnapshot(ctx context.Context, userID i
 	return s.buildAuthorizationContextSource(ctx, userID)
 }
 
+// Only read-only snapshot callers opt in. Reuse the same effective role
+// set when loading permissions for the reconnect's unread-count request.
+func (s *Service) withRoleSnapshot(ctx context.Context, userID int64) context.Context {
+	if memo, ok := s.repository.(interface {
+		WithRoleSnapshot(context.Context, int64) context.Context
+	}); ok {
+		return memo.WithRoleSnapshot(ctx, userID)
+	}
+	return ctx
+}
+
 func (s *Service) buildAuthorizationContextSource(ctx context.Context, userID int64) (*securitycontext.UserContext, error) {
+	return s.readAuthorizationSource(ctx, userID, nil, nil)
+}
+
+// RealtimeRevision reads both projections after the stream subscribes. A delayed
+// hint, an empty dedup cache and a reconnect all describe the current state.
+// Use one source snapshot even when Redis is unavailable.
+func (s *Service) RealtimeRevision(ctx context.Context, userID int64) (string, error) {
+	_, revision, err := s.realtimeSnapshot(ctx, userID)
+	return revision, err
+}
+
+func (s *Service) realtimeSnapshot(ctx context.Context, userID int64) (*securitycontext.UserContext, string, error) {
+	if userID <= 0 {
+		return nil, "", apperrors.Unauthorized("未登录")
+	}
+	snapshotter, ok := s.transactor.(store.Snapshotter)
+	if !ok || !snapshotter.Enabled() {
+		return nil, "", apperrors.System("授权上下文一致性快照能力未配置")
+	}
+	var user *securitycontext.UserContext
+	var projection struct {
+		Version int64
+		Labels  authorizationLabels
+		Menus   []authorizationfacade.MenuTreeNodeVO
+	}
+	err := snapshotter.WithinReadOnlySnapshot(ctx, func(tx context.Context) error {
+		tx = s.withRoleSnapshot(tx, userID)
+		var err error
+		user, err = s.readAuthorizationSource(tx, userID, &projection.Labels, nil)
+		if err != nil {
+			return err
+		}
+		projection.Version = user.AuthVersion
+		// This digest detects stale projections, including a delayed cache
+		// invalidation. Always use source rows from the same snapshot. The
+		// subject's availability was checked by readAuthorizationSource.
+		projection.Menus, err = s.readMenuTree(tx, userID)
+		return err
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := json.Marshal(projection)
+	if err != nil {
+		return nil, "", err
+	}
+	return user, cachepolicy.EventDigest("authorization-ui-v1:" + string(data)), nil
+}
+
+// Display labels can change without changing role or permission codes.
+type authorizationLabels struct {
+	Avatar                                                     string
+	Roles, OrgCodes, OrgNames, DeptCodes, DeptNames, PostNames []string
+}
+
+func (s *Service) readAuthorizationSource(ctx context.Context, userID int64, labels *authorizationLabels, read *currentRead) (*securitycontext.UserContext, error) {
 
 	aggregate, err := s.repository.FindUserAggregate(ctx, userID)
 	if err != nil {
@@ -371,6 +493,21 @@ func (s *Service) buildAuthorizationContextSource(ctx context.Context, userID in
 		IsAdmin:          s.domain.IsAdmin(roles),
 		IsAnonymous:      false,
 	}
+	if read != nil && !read.wantMenus {
+		read.profile = s.userVO(userContext, aggregate, roles, orgs, depts, posts)
+	}
+	if labels != nil {
+		labels.Avatar = aggregate.Avatar
+		for _, role := range roles {
+			labels.Roles = append(labels.Roles, role.Name)
+		}
+		labels.OrgCodes, labels.OrgNames = extractOrgValues(orgs)
+		labels.DeptCodes, labels.DeptNames = extractDeptValues(depts)
+		_, labels.PostNames = extractPostValues(posts)
+		for _, names := range [][]string{labels.Roles, labels.OrgCodes, labels.OrgNames, labels.DeptCodes, labels.DeptNames, labels.PostNames} {
+			sort.Strings(names)
+		}
+	}
 	userContext.AuthVersion = authorizationSnapshotVersion(userContext)
 	return userContext, nil
 }
@@ -378,6 +515,9 @@ func (s *Service) buildAuthorizationContextSource(ctx context.Context, userID in
 func (s *Service) GetLoginUser(ctx context.Context, request authorizationfacade.RequestScope) (*authorizationfacade.UserVO, error) {
 	if request.UserID <= 0 {
 		return nil, apperrors.Unauthorized("未登录")
+	}
+	if read := currentReadFrom(ctx); read != nil && read.userID == request.UserID && read.profile != nil {
+		return read.profile, nil
 	}
 	return s.GetUserVO(ctx, request.UserID)
 }
@@ -457,6 +597,10 @@ func (s *Service) GetUserVO(ctx context.Context, userID int64) (*authorizationfa
 	depts, _ := s.repository.ListUserDepartments(ctx, userID)
 	posts, _ := s.repository.ListUserPosts(ctx, userID)
 	roles, _ := s.repository.ListUserRoles(ctx, userID)
+	return s.userVO(userContext, aggregate, roles, orgs, depts, posts), nil
+}
+
+func (s *Service) userVO(userContext *securitycontext.UserContext, aggregate *domain.UserAggregate, roles []domain.RoleRecord, orgs []domain.OrgRecord, depts []domain.DeptRecord, posts []domain.PostRecord) *authorizationfacade.UserVO {
 	roleNames := make([]string, 0, len(roles))
 	roleCodes := make([]string, 0, len(roles))
 	for _, role := range roles {
@@ -489,7 +633,7 @@ func (s *Service) GetUserVO(ctx context.Context, userID int64) (*authorizationfa
 		PrimaryOrgID:  aggregate.PrimaryOrgID,
 		PrimaryDeptID: aggregate.PrimaryDeptID,
 		PrimaryPostID: aggregate.PrimaryPostID,
-	}, nil
+	}
 }
 
 func (s *Service) RefreshUserPermissionCache(ctx context.Context, userID int64) error {
@@ -785,7 +929,7 @@ func (s *Service) CreateRole(ctx context.Context, command authorizationfacade.Ro
 		return nil, apperrors.Operation("普通管理接口不能创建SYSTEM角色")
 	}
 	record.RoleID = s.nextID()
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repository.LockAuthorizationCreationGuard(txCtx); err != nil {
 			return err
 		}
@@ -804,7 +948,7 @@ func (s *Service) UpdateRole(ctx context.Context, command authorizationfacade.Ro
 	if roleID <= 0 {
 		return nil, apperrors.Params("角色ID不能为空")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.roleMembers(roleID), func(txCtx context.Context) error {
 		if err := s.repository.LockAuthorizationCreationGuard(txCtx); err != nil {
 			return err
 		}
@@ -850,7 +994,7 @@ func (s *Service) DeleteRole(ctx context.Context, roleID int64, operatorID int64
 	if roleID <= 0 {
 		return apperrors.Params("roleId不能为空")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		existing, _, err := s.lockRoleMenuMutation(txCtx, roleID, nil)
 		if err != nil {
 			return err
@@ -933,7 +1077,7 @@ func (s *Service) AssignRoleDepts(ctx context.Context, command authorizationfaca
 	if err := s.ensureDeptsExist(ctx, deptIDs); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.roleMembers(roleID), func(txCtx context.Context) error {
 		locked, err := s.repository.LockRoleGrant(txCtx, roleID)
 		if err != nil {
 			return err
@@ -1109,7 +1253,7 @@ func (s *Service) AssignRoleMenus(ctx context.Context, command authorizationfaca
 		return err
 	}
 	guardPermissionIDs := uniqueInt64(append(append([]int64{}, observedDerivedPermissionIDs...), observedDirectPermissions[roleID]...))
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.roleMembers(roleID), func(txCtx context.Context) error {
 		lockedPermissions, err := s.lockPermissionParents(txCtx, guardPermissionIDs)
 		if err != nil {
 			return err
@@ -1221,7 +1365,7 @@ func (s *Service) AssignRolePermissions(ctx context.Context, command authorizati
 		return err
 	}
 	guardPermissionIDs := uniqueInt64(append(append(append([]int64{}, permissionIDs...), observedDerivedPermissionIDs...), observedDirectPermissions[roleID]...))
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.roleMembers(roleID), func(txCtx context.Context) error {
 		lockedPermissions, err := s.lockPermissionParents(txCtx, guardPermissionIDs)
 		if err != nil {
 			return err
@@ -1288,7 +1432,23 @@ func (s *Service) AssignUserRoles(ctx context.Context, command authorizationfaca
 	if err := stepup.Require(command.StepUpProof, stepUpActionRBACAssignUserRoles, userRoleAssignmentBinding(userID, roleIDs)); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	// An inherited role can mask a change to the direct assignment.
+	var before []domain.RoleRecord
+	var lookupErr error
+	recipients := func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		if lookupErr == nil {
+			current, err := s.repository.ListUserRoles(ctx, userID)
+			if err == nil && sameRoleMembership(before, current) {
+				return nil, nil
+			}
+		}
+		// A failed comparison can only invalidate the account being edited.
+		return authorizationfacade.Recipient(userID)(ctx, after, limit)
+	}
+	if err := s.withAuthorizationInvalidationTx(ctx, recipients, func(txCtx context.Context) error {
+		if s.authorizationChanged != nil {
+			before, lookupErr = s.repository.ListUserRoles(txCtx, userID)
+		}
 		return s.assignUserRolesWithinPolicy(txCtx, userID, roleIDs, command.OperatorID)
 	}); err != nil {
 		return err
@@ -1305,7 +1465,7 @@ func (s *Service) AssignCreatedUserRoles(ctx context.Context, command authorizat
 	if err := stepup.Require(command.StepUpProof, stepUpActionRBACAssignUserRoles, createdUserRoleAssignmentBinding(command.Username, roleIDs)); err != nil {
 		return err
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		return s.assignUserRolesWithinPolicy(txCtx, userID, roleIDs, command.OperatorID)
 	}); err != nil {
 		return err
@@ -1330,7 +1490,7 @@ func (s *Service) AssignProvisionedUserRoles(ctx context.Context, command author
 		return apperrors.Params("userId不能为空")
 	}
 	roleIDs := uniqueInt64([]int64(command.RoleIDs))
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		roles, err := s.lockRoleParents(txCtx, roleIDs)
 		if err != nil {
 			return err
@@ -1356,7 +1516,7 @@ func (s *Service) BootstrapOwnerRoles(ctx context.Context, command authorization
 	if len(roleIDs) == 0 {
 		return apperrors.Params("roleIds不能为空")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(userID), func(txCtx context.Context) error {
 		roles, err := s.lockRoleParents(txCtx, roleIDs)
 		if err != nil {
 			return err
@@ -1535,7 +1695,7 @@ func (s *Service) CreateMenu(ctx context.Context, command authorizationfacade.Me
 		return nil, err
 	}
 	record.MenuID = s.nextID()
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repository.LockAuthorizationCreationGuard(txCtx); err != nil {
 			return err
 		}
@@ -1574,7 +1734,7 @@ func (s *Service) UpdateMenu(ctx context.Context, command authorizationfacade.Me
 		return nil, err
 	}
 	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
 		menus, err := s.repository.LockMenuGrants(txCtx, []int64{record.MenuID})
 		if err != nil {
 			return err
@@ -1587,6 +1747,25 @@ func (s *Service) UpdateMenu(ctx context.Context, command authorizationfacade.Me
 		}
 		if err := s.repository.LockAuthorizationCreationGuard(txCtx); err != nil {
 			return err
+		}
+		// Check against the current parent chain under the creation guard.
+		// The menu picker also removes the edited subtree from its choices.
+		if menus[0].ParentID != record.ParentID {
+			seen := map[int64]bool{record.MenuID: true}
+			for id := record.ParentID; id != 0; {
+				if seen[id] {
+					return apperrors.Params("不能将菜单移动到自身或子菜单下")
+				}
+				seen[id] = true
+				parent, err := s.repository.FindMenuByID(txCtx, id)
+				if err != nil {
+					return err
+				}
+				if parent == nil || parent.Type == "F" {
+					return apperrors.Params("请选择有效的父级菜单")
+				}
+				id = parent.ParentID
+			}
 		}
 		if err := s.ensureMenuPermissionUnique(txCtx, record.MenuID, record.Permission); err != nil {
 			return err
@@ -1621,7 +1800,7 @@ func (s *Service) DeleteMenu(ctx context.Context, menuID int64, operatorID int64
 	if menuID <= 0 {
 		return apperrors.Params("menuId不能为空")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		menus, err := s.repository.LockMenuGrants(txCtx, []int64{menuID})
 		if err != nil {
 			return err
@@ -1709,7 +1888,7 @@ func (s *Service) CreatePermission(ctx context.Context, command authorizationfac
 		return nil, err
 	}
 	record.PermissionID = s.nextID()
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if err := s.repository.LockAuthorizationCreationGuard(txCtx); err != nil {
 			return err
 		}
@@ -1744,7 +1923,7 @@ func (s *Service) UpdatePermission(ctx context.Context, permissionID int64, comm
 		return nil, err
 	}
 	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
 		permissions, err := s.lockPermissionParents(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
@@ -1789,7 +1968,7 @@ func (s *Service) DeletePermission(ctx context.Context, permissionID int64, oper
 		return apperrors.Params("permissionId不能为空")
 	}
 	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
 		if _, err := s.lockPermissionParents(txCtx, []int64{permissionID}); err != nil {
 			return err
 		}
@@ -1886,7 +2065,7 @@ func (s *Service) BindMenuPermissions(ctx context.Context, command authorization
 	}
 	guardPermissionIDs := uniqueInt64(append(append([]int64{}, permissionIDs...), observedPermissionIDs...))
 	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
 		lockedPermissions, err := s.lockPermissionParents(txCtx, guardPermissionIDs)
 		if err != nil {
 			return err
@@ -2038,7 +2217,7 @@ func (s *Service) GrantTemporaryPermission(ctx context.Context, command authoriz
 	if permissionID <= 0 {
 		return apperrors.Params("权限编码不存在")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		permissions, err := s.lockPermissionParents(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
@@ -2084,7 +2263,7 @@ func (s *Service) RevokeTemporaryPermission(ctx context.Context, command authori
 	if permissionID <= 0 {
 		return apperrors.Params("权限编码不存在")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		permissions, err := s.lockPermissionParents(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
@@ -2130,7 +2309,7 @@ func (s *Service) ExtendTemporaryPermission(ctx context.Context, command authori
 	if permissionID <= 0 {
 		return apperrors.Params("权限编码不存在")
 	}
-	if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, authorizationfacade.Recipient(command.UserID), func(txCtx context.Context) error {
 		permissions, err := s.lockPermissionParents(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
@@ -2165,7 +2344,7 @@ func (s *Service) CleanupExpiredTemporaryPermissions(ctx context.Context) error 
 	var afterUserID int64
 	for {
 		var affectedUsers []int64
-		if err := s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+		if err := s.withAuthorizationInvalidationTx(ctx, expiredRecipients(&affectedUsers), func(txCtx context.Context) error {
 			var err error
 			affectedUsers, err = s.repository.ListExpiredTemporaryPermissionUserIDsPage(txCtx, afterUserID, authorizationAffectedUserPageSize)
 			if err != nil {
@@ -2227,6 +2406,9 @@ func (s *Service) GetCurrentUserMenus(ctx context.Context, userID int64) ([]auth
 	if userID <= 0 {
 		return nil, apperrors.Unauthorized("未登录或登录信息失效")
 	}
+	if read := currentReadFrom(ctx); read != nil && read.userID == userID && read.wantMenus {
+		return read.menus, nil
+	}
 	governed, request, enabled := s.authorizationMenuCacheRequest(userID)
 	if !enabled {
 		return s.getCurrentUserMenusSource(ctx, userID)
@@ -2271,6 +2453,10 @@ func (s *Service) getCurrentUserMenusSource(ctx context.Context, userID int64) (
 	if err := s.requireAuthorizationUserAvailable(ctx, userID); err != nil {
 		return nil, err
 	}
+	return s.readMenuTree(ctx, userID)
+}
+
+func (s *Service) readMenuTree(ctx context.Context, userID int64) ([]authorizationfacade.MenuTreeNodeVO, error) {
 	items, err := s.repository.ListUserMenus(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -2553,7 +2739,7 @@ func (s *Service) withTransaction(ctx context.Context, fn func(ctx context.Conte
 // for correctness. Config-scope policy remains authoritative and is not
 // admitted into this cache; its role mutation is nevertheless covered because
 // the same role grant transaction can change effective authorization.
-func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, fn func(context.Context) error) error {
+func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, recipients authorizationfacade.RecipientPage, fn func(context.Context) error) error {
 	return cachegovernancefacade.RunInvalidatedMutationClasses(ctx, s.withTransaction, s.transactor, s.invalidations, []cachepolicy.DataClass{
 		cachepolicy.DataClassAuthorizationContext,
 		cachepolicy.DataClassAuthorizationMenus,
@@ -2561,7 +2747,22 @@ func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, fn func(c
 		if err := fn(txCtx); err != nil {
 			return false, err
 		}
-		return true, adminfacade.AppendMutationAudit(txCtx)
+		if err := adminfacade.AppendMutationAudit(txCtx); err != nil {
+			return false, err
+		}
+		if s.authorizationChanged != nil && recipients != nil {
+			after, err := s.authorizationChanged(txCtx, recipients)
+			if err != nil {
+				return false, err
+			}
+			if after != nil {
+				hooks, ok := s.transactor.(cachegovernancefacade.CompletionCallbacks)
+				if !ok || !hooks.RegisterAfterCommit(txCtx, after) {
+					return false, apperrors.System("授权通知缺少事务提交回调")
+				}
+			}
+		}
+		return true, nil
 	})
 }
 
@@ -3404,4 +3605,42 @@ func joinSortedIDs(ids []int64) string {
 		parts = append(parts, strconv.FormatInt(id, 10))
 	}
 	return strings.Join(parts, ",")
+}
+
+func (s *Service) roleMembers(id int64) authorizationfacade.RecipientPage {
+	return s.affectedRoleMembers(&[]int64{id})
+}
+
+// Menu and permission mutations collect the locked roles inside the transaction.
+// Read that set before committing, including roles losing their grants.
+func (s *Service) affectedRoleMembers(ids *[]int64) authorizationfacade.RecipientPage {
+	return func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		return s.repository.ListUserIDsByRoleIDsPage(ctx, *ids, after, limit)
+	}
+}
+
+// The cleanup transaction already captured the exact page before deleting it.
+func expiredRecipients(ids *[]int64) authorizationfacade.RecipientPage {
+	return func(_ context.Context, after int64, _ int) ([]int64, error) {
+		if after > 0 {
+			return nil, nil
+		}
+		return *ids, nil
+	}
+}
+
+func sameRoleMembership(before, after []domain.RoleRecord) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	seen := make(map[int64]bool, len(before))
+	for _, role := range before {
+		seen[role.RoleID] = true
+	}
+	for _, role := range after {
+		if !seen[role.RoleID] {
+			return false
+		}
+	}
+	return true
 }

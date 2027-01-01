@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo } from 'react';
-import { Alert, Drawer, Form, Input, InputNumber, Select, Space, Switch } from 'antd';
+import { Alert, Button, Drawer, Form, Input, InputNumber, Select, Space, Switch } from 'antd';
 import type {
   ExternalLoginCapabilities,
   ExternalLoginProviderCreateRequest,
@@ -169,6 +169,29 @@ export default function ProviderFormDrawer({
         <Alert type="warning" showIcon message="外部登录能力尚未加载，暂不能编辑配置。" />
       ) : null}
       <Form form={form} layout="vertical" disabled={!capabilities || confirmLoading}>
+        {mode === 'create' && (
+          <Button
+            style={{ marginBottom: 16 }}
+            onClick={() => form.setFieldsValue({
+              providerCode: 'github',
+              providerName: 'GitHub',
+              displayName: 'GitHub',
+              protocolType: 'OAUTH2',
+              authorizationEndpoint: 'https://github.com/login/oauth/authorize',
+              tokenEndpoint: 'https://github.com/login/oauth/access_token',
+              userinfoEndpoint: 'https://api.github.com/user',
+              redirectUri: window.location.origin + '/oauth/landing/github',
+              scopes: ['read:user', 'user:email'],
+              bindEnabled: true,
+              displayEnabled: true,
+              loginEnabled: true,
+              accountAutoCreateEnabled: false,
+              emailAutoBindEnabled: false,
+            })}
+          >
+            填入 GitHub 配置
+          </Button>
+        )}
         {mode === 'create' ? (
           <Form.Item
             label="Provider编码"

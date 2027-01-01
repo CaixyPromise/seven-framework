@@ -15,16 +15,7 @@ import { usePermissionFlags } from '@/hooks/auth';
 import { ADMIN_PERMISSIONS } from '@/lib/auth/permissionCodes';
 import { useAuthStore } from '@/store/auth';
 
-function traceLink(id?: string) {
-  const base = import.meta.env.VITE_TRACE_VIEWER_URL;
-  if (!base || !id || !/^[a-f0-9]{32}$/.test(id)) return undefined;
-  try {
-    const url = new URL(base);
-    if (url.protocol !== 'https:' || url.username || url.password) return undefined;
-    url.pathname = url.pathname.replace(/\/$/, '') + '/' + id;
-    return url.href;
-  } catch { return undefined; }
-}
+import { traceLink } from '@/lib/http/traceLink';
 
 const DELIVERY_STATUS_META: Record<string, { label: string; color: string }> = {
   PENDING: { label: '待发送', color: 'blue' },

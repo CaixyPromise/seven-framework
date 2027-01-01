@@ -5,16 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	"time"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"go.uber.org/zap"
 )
 
 const driverName = "mysql"
 
-func openDB(cfg config.MySQLConfig, log *zap.Logger) (*sql.DB, error) {
+func openDB(cfg config.MySQLConfig, log *zap.Logger, timer *store.StatementTimer) (*sql.DB, error) {
 	if !cfg.Enabled {
 		return nil, nil
 	}
@@ -22,7 +23,7 @@ func openDB(cfg config.MySQLConfig, log *zap.Logger) (*sql.DB, error) {
 		return nil, errors.New("datasource.mysql.dsn must not be empty when mysql datasource is enabled")
 	}
 
-	db, err := sql.Open(driverName, cfg.DSN)
+	db, err := timer.Open(mysql.MySQLDriver{}, cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql datasource: %w", err)
 	}

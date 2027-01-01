@@ -17,8 +17,11 @@ type NotificationClient interface {
 // caller supplies stable business idempotency; it never supplies credentials,
 // provider URLs, raw provider bodies, or a provider implementation.
 type PublishRequest struct {
-	EventKey       string `json:"eventKey"`
-	IdempotencyKey string `json:"idempotencyKey"`
+	// IncludeExternalContent opts in to a bounded, non-sensitive text excerpt
+	// for enterprise members. Only trusted Go callers can opt in.
+	IncludeExternalContent bool   `json:"-"`
+	EventKey               string `json:"eventKey"`
+	IdempotencyKey         string `json:"idempotencyKey"`
 	// SceneCode selects the published versioned scene independently of EventKey.
 	// When omitted, the established semantic Client contract remains available.
 	// When supplied, the versioned scene is strict and never falls back to
@@ -64,6 +67,7 @@ type Audience struct {
 type ExternalIdentityKind string
 
 const (
+	ExternalIdentityEmail ExternalIdentityKind = "EMAIL"
 	// ExternalIdentityFeishuOpenID is a Feishu application message recipient.
 	ExternalIdentityFeishuOpenID ExternalIdentityKind = "FEISHU_OPEN_ID"
 	// ExternalIdentityFeishuChatID is a Feishu application message group.
@@ -217,4 +221,8 @@ type UnreadCount struct {
 type InboxRealtimeHint struct {
 	ChangeToken string `json:"changeToken"`
 	NewUnread   bool   `json:"newUnread"`
+}
+
+type DestinationValidator interface {
+	ValidateDestinations(context.Context, PublishRequest, string) error
 }

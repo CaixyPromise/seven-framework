@@ -5,16 +5,17 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	"time"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/config"
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"go.uber.org/zap"
 )
 
 const driverName = "pgx"
 
-func openDB(cfg config.PostgresConfig, log *zap.Logger) (*sql.DB, error) {
+func openDB(cfg config.PostgresConfig, log *zap.Logger, timer *store.StatementTimer) (*sql.DB, error) {
 	if !cfg.Enabled {
 		return nil, nil
 	}
@@ -22,7 +23,7 @@ func openDB(cfg config.PostgresConfig, log *zap.Logger) (*sql.DB, error) {
 		return nil, errors.New("datasource.postgres.dsn must not be empty when postgres datasource is enabled")
 	}
 
-	db, err := sql.Open(driverName, cfg.DSN)
+	db, err := timer.Open(stdlib.GetDefaultDriver(), cfg.DSN)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres datasource: %w", err)
 	}

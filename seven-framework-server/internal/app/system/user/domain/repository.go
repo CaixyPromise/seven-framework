@@ -6,6 +6,8 @@ import (
 )
 
 type Repository interface {
+	ListPostRoleChangeUserIDsPage(ctx context.Context, postID int64, changedRoles []int64, after int64, limit int) ([]int64, error)
+	ListDimensionUserIDsPage(ctx context.Context, kind string, id, after int64, limit int) ([]int64, error)
 	FindSubjectByID(ctx context.Context, userID int64) (*SubjectRecord, error)
 	FindSubjectByAccount(ctx context.Context, account string) (*SubjectRecord, error)
 	FindSubjectByEmail(ctx context.Context, email string) (*SubjectRecord, error)

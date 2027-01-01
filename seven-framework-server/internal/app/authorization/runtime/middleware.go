@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net"
 	neturl "net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,6 +57,7 @@ const (
 )
 
 type Middleware struct {
+	internalGroups    map[string]config.AuthorizationInternalConfig
 	cfg               config.AuthorizationConfig
 	cache             cacheinfra.Manager
 	service           ContextBuilder
@@ -73,6 +76,40 @@ func NewMiddleware(cfg config.AuthorizationConfig, cache cacheinfra.Manager, ser
 		path = normalizeContextPath(contextPath[0])
 	}
 	return &Middleware{cfg: cfg, cache: cache, service: service, sessionCookieName: strings.TrimSpace(sessionCookieName), contextPath: path}
+}
+
+var internalGroupName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
+
+// BindInternalGroup configures a dedicated credential for /internal/<name>/
+// before serving requests. A group cannot grant access to unrelated routes.
+func (m *Middleware) BindInternalGroup(name, token, signingSecret string) error {
+	if !internalGroupName.MatchString(name) {
+		return errors.New("invalid internal group name")
+	}
+	token, signingSecret = strings.TrimSpace(token), strings.TrimSpace(signingSecret)
+	cfg := m.cfg.Internal
+	if len(token) < 32 || token == strings.TrimSpace(cfg.Token) {
+		return errors.New("internal group requires a distinct token of at least 32 bytes")
+	}
+	prefix := m.contextPath + "/internal/" + name + "/"
+	if _, exists := m.internalGroups[prefix]; exists {
+		return errors.New("internal group already registered")
+	}
+	for _, group := range m.internalGroups {
+		if token == group.Token {
+			return errors.New("internal group token already in use")
+		}
+	}
+	if cfg.SignatureEnabled && signingSecret == "" {
+		return errors.New("internal group signing secret is required")
+	}
+	cfg.Enabled, cfg.HeaderName, cfg.Token = true, "X-Internal-Token", token
+	cfg.SignatureEnabled, cfg.SignatureSecret = signingSecret != "", signingSecret
+	if m.internalGroups == nil {
+		m.internalGroups = make(map[string]config.AuthorizationInternalConfig)
+	}
+	m.internalGroups[prefix] = cfg
+	return nil
 }
 
 func (m *Middleware) Handler() app.HandlerFunc {
@@ -275,22 +312,30 @@ func (m *Middleware) authenticateGateway(ctx context.Context, reqCtx *app.Reques
 }
 
 func (m *Middleware) authenticateInternal(ctx context.Context, reqCtx *app.RequestContext, path string) bool {
-	if !m.cfg.Internal.Enabled {
+	// Match the registered Hertz route, never a caller-supplied parameter.
+	cfg := m.cfg.Internal
+	for prefix, group := range m.internalGroups {
+		if strings.HasPrefix(reqCtx.FullPath(), prefix) {
+			cfg = group
+			break
+		}
+	}
+	if !cfg.Enabled {
 		response.Error(reqCtx, apperrors.Unauthorized("内部服务鉴权未启用"))
 		return false
 	}
-	headerName := strings.TrimSpace(m.cfg.Internal.HeaderName)
+	headerName := strings.TrimSpace(cfg.HeaderName)
 	if headerName == "" {
 		headerName = "X-Internal-Token"
 	}
-	expectedToken := strings.TrimSpace(m.cfg.Internal.Token)
+	expectedToken := strings.TrimSpace(cfg.Token)
 	actualToken := strings.TrimSpace(string(reqCtx.Request.Header.Peek(headerName)))
 	if expectedToken == "" || actualToken == "" || !hmac.Equal([]byte(expectedToken), []byte(actualToken)) {
 		response.Error(reqCtx, apperrors.Unauthorized("内部服务鉴权失败"))
 		return false
 	}
-	if m.cfg.Internal.SignatureEnabled {
-		if !m.verifyInternalSignature(ctx, reqCtx, path, actualToken) {
+	if cfg.SignatureEnabled {
+		if !m.verifyInternalSignature(ctx, reqCtx, path, actualToken, cfg) {
 			response.Error(reqCtx, apperrors.Unauthorized("内部服务签名校验失败"))
 			return false
 		}
@@ -399,8 +444,8 @@ func (m *Middleware) verifyGatewaySignature(ctx context.Context, reqCtx *app.Req
 	return m.reserveNonce(ctx, cacheGatewayNoncePrefix+hashHex(nonce), 5*time.Minute)
 }
 
-func (m *Middleware) verifyInternalSignature(ctx context.Context, reqCtx *app.RequestContext, path string, internalToken string) bool {
-	secret := strings.TrimSpace(m.cfg.Internal.SignatureSecret)
+func (m *Middleware) verifyInternalSignature(ctx context.Context, reqCtx *app.RequestContext, path string, internalToken string, cfg config.AuthorizationInternalConfig) bool {
+	secret := strings.TrimSpace(cfg.SignatureSecret)
 	if secret == "" {
 		return false
 	}
@@ -410,7 +455,7 @@ func (m *Middleware) verifyInternalSignature(ctx context.Context, reqCtx *app.Re
 	if timestamp == "" || nonce == "" || signature == "" {
 		return false
 	}
-	minNonceLength, maxNonceLength := internalNonceLengthBounds(m.cfg.Internal)
+	minNonceLength, maxNonceLength := internalNonceLengthBounds(cfg)
 	if !withinStringLength(nonce, minNonceLength, maxNonceLength) {
 		return false
 	}
@@ -418,7 +463,7 @@ func (m *Middleware) verifyInternalSignature(ctx context.Context, reqCtx *app.Re
 	if err != nil {
 		return false
 	}
-	if abs64(time.Now().UTC().UnixMilli()-requestMillis) > maxInt64(m.cfg.Internal.TimestampToleranceMs, 300000) {
+	if abs64(time.Now().UTC().UnixMilli()-requestMillis) > maxInt64(cfg.TimestampToleranceMs, 300000) {
 		return false
 	}
 	authHash := hashHex(strings.TrimSpace(string(reqCtx.Request.Header.Peek(headerAuthorization))))
@@ -434,7 +479,7 @@ func (m *Middleware) verifyInternalSignature(ctx context.Context, reqCtx *app.Re
 	if !hmac.Equal([]byte(signature), []byte(expected)) {
 		return false
 	}
-	return m.reserveNonce(ctx, cacheInternalNoncePrefix+hashHex(nonce), time.Duration(maxIntInt(m.cfg.Internal.NonceTTLSeconds, 300))*time.Second)
+	return m.reserveNonce(ctx, cacheInternalNoncePrefix+hashHex(nonce), time.Duration(maxIntInt(cfg.NonceTTLSeconds, 300))*time.Second)
 }
 
 func (m *Middleware) reserveNonce(ctx context.Context, cacheKey string, ttl time.Duration) bool {

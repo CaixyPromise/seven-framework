@@ -78,6 +78,11 @@ var requestLogExactMaskedTextFields = []string{
 }
 
 func buildRequestPayload(c *app.RequestContext, cfg config.RequestLoggingConfig) any {
+	// Alert mutations contain arbitrary notification identities and channel targets.
+	path := strings.TrimRight(string(c.Path()), "/")
+	if strings.HasSuffix(path, "/observability/alerts") || strings.HasSuffix(path, "/observability/authorization/alerts") {
+		return nil
+	}
 	cfg = withRequestLogSensitiveBaseline(cfg)
 	payload := map[string]any{}
 

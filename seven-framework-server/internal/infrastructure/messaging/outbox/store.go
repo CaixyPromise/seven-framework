@@ -92,6 +92,17 @@ func NewStore(db *sqlx.DB) *Store {
 	return &Store{db: db, leaseTTL: defaultLeaseTTL, now: time.Now}
 }
 
+// WithLeaseTTL returns a private claim policy over the same database. Existing
+// holders keep their original lease and all completion paths still fence by token.
+func (s *Store) WithLeaseTTL(ttl time.Duration) (*Store, error) {
+	if s == nil || ttl <= 0 || ttl > s.leaseDuration() {
+		return nil, errors.New("invalid Outbox lease duration")
+	}
+	scoped := *s
+	scoped.leaseTTL = ttl
+	return &scoped, nil
+}
+
 func (s *Store) Append(ctx context.Context, event *Event) error {
 	if s == nil || s.db == nil {
 		return fmt.Errorf("outbox store is not configured")
@@ -800,4 +811,46 @@ func (s *Store) HasUnfinished(ctx context.Context, owner, scope string) (bool, e
 	var found bool
 	err := s.db.GetContext(ctx, &found, s.db.Rebind(s.sql(query)), owner, scope)
 	return found, err
+}
+
+// ReadyCount counts only immediately claimable work in this deployment,
+// including expired leases. Delayed jobs and retries in backoff are not backlog.
+func (s *Store) ReadyCount(ctx context.Context, scope string) (int, error) {
+	if strings.TrimSpace(scope) == "" {
+		return 0, errors.New("outbox scope required")
+	}
+	scope = strings.TrimSpace(scope)
+	const query = `SELECT COUNT(*) FROM sys_outbox_event WHERE (scopeId=? OR (scopeId IS NULL AND ?='local')) AND (
+ (status IN ('PENDING','FAILED') AND (nextRetryAt IS NULL OR nextRetryAt <= ?))
+ OR (status='PROCESSING' AND (leaseUntil IS NULL OR leaseUntil <= ?)))`
+	now := s.clock()
+	db := dbstore.SQLXExecutor(ctx, s.db)
+	var count int
+	err := db.QueryRowxContext(ctx, db.Rebind(s.sql(query)), scope, scope, now, now).Scan(&count)
+	return count, err
+}
+
+// ProgressForScope returns execution metadata only. Callers must supply their
+// own registered task type and previously issued IDs, never a user filter.
+func (s *Store) ProgressForScope(ctx context.Context, scope, owner, typ string, ids []string) ([]Event, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if scope == "" || owner == "" || typ == "" || len(ids) > 32 {
+		return nil, errors.New("invalid outbox lookup")
+	}
+	const query = "SELECT eventId,status,retryCount,nextRetryAt,updateTime FROM sys_outbox_event WHERE scopeId=? AND eventOwner=? AND eventType=? AND eventId IN (?)"
+	q, args, err := sqlx.In(s.sql(query), scope, owner, typ, ids)
+	if err != nil {
+		return nil, err
+	}
+	var rows []eventRow
+	if err = s.db.SelectContext(ctx, &rows, s.db.Rebind(q), args...); err != nil {
+		return nil, err
+	}
+	events := make([]Event, 0, len(rows))
+	for _, r := range rows {
+		events = append(events, r.event())
+	}
+	return events, nil
 }

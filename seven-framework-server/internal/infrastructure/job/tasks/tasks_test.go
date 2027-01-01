@@ -97,3 +97,30 @@ func TestInvocationHonorsCancellationAndContainsPanic(t *testing.T) {
 		t.Fatal("panic was not classified")
 	}
 }
+
+func TestDedicatedQueueIsolatesRegistrationAndLease(t *testing.T) {
+	ids, err := xid.New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := New(outbox.NewStore(nil), "node:blue", ids, nil)
+	for _, limit := range []time.Duration{-time.Second, 0, timeout + 1} {
+		if _, err := parent.Dedicated("refresh", limit); err == nil {
+			t.Fatalf("accepted timeout %v", limit)
+		}
+	}
+	q, err := parent.Dedicated("refresh", 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Register(q, "refresh", func(context.Context, int) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Scope() != parent.Scope() || q.Name() == parent.Name() || q.store == parent.store || !q.HasHandlers() || parent.HasHandlers() {
+		t.Fatal("unexpected sharing of queue handlers or scope")
+	}
+	if parent.SchedulerLockTTL() != 0 || q.SchedulerLockTTL() != 7*time.Second {
+		t.Fatal("incorrect lock budget")
+	}
+}

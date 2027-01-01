@@ -10,6 +10,7 @@ import (
 )
 
 type Provider struct {
+	*store.StatementTimer
 	cfg        config.PostgresConfig
 	db         *sql.DB
 	sqlxDB     *sqlx.DB
@@ -17,16 +18,18 @@ type Provider struct {
 }
 
 func NewProvider(cfg config.PostgresConfig, log *zap.Logger) (*Provider, error) {
-	db, err := openDB(cfg, log)
+	timer := &store.StatementTimer{}
+	db, err := openDB(cfg, log, timer)
 	if err != nil {
 		return nil, err
 	}
 	sqlxDB := store.NewSQLXDB(db, driverName)
 	return &Provider{
-		cfg:        cfg,
-		db:         db,
-		sqlxDB:     sqlxDB,
-		transactor: store.NewSQLXTransactor(sqlxDB),
+		StatementTimer: timer,
+		cfg:            cfg,
+		db:             db,
+		sqlxDB:         sqlxDB,
+		transactor:     store.NewSQLXTransactor(sqlxDB),
 	}, nil
 }
 

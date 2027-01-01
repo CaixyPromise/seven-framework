@@ -3,6 +3,7 @@ package domain
 import (
 	"encoding/json"
 	"fmt"
+	"net/mail"
 	"sort"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 )
 
 const (
+	ExternalIdentityEmail = "EMAIL"
 	// ExternalIdentityFeishuOpenID identifies a Feishu application open_id.
 	ExternalIdentityFeishuOpenID = "FEISHU_OPEN_ID"
 	// ExternalIdentityFeishuChatID identifies a Feishu application chat_id.
@@ -213,6 +215,10 @@ func SupportsEnterpriseApplicationIdentityKind(channelType, identityKind string)
 	}
 }
 
+func SupportsExternalTarget(provider, kind string) bool {
+	return provider == ChannelTypeEmail && kind == ExternalIdentityEmail || SupportsEnterpriseApplicationIdentityKind(provider, kind)
+}
+
 // NormalizeExternalTargetSubject returns the canonical third-party subject for
 // one dynamic G4 target. A WeCom subject must name exactly one member;
 // provider aggregate syntax is not part of this Goal. Feishu open_id and
@@ -224,6 +230,12 @@ func NormalizeExternalTargetSubject(identityKind, raw string) (string, error) {
 		return "", fmt.Errorf("enterprise target subject is invalid")
 	}
 	switch identityKind {
+	case ExternalIdentityEmail:
+		a, err := mail.ParseAddress(subject)
+		if err != nil || a.Address != subject || len(subject) > 254 || strings.ContainsAny(subject, "\r\n") {
+			return "", fmt.Errorf("invalid email recipient")
+		}
+		return strings.ToLower(subject), nil
 	case ExternalIdentityFeishuOpenID, ExternalIdentityFeishuChatID:
 		return subject, nil
 	case ExternalIdentityWeComUserID:

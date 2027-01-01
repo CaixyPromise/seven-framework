@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/authorization/domain"
@@ -227,7 +228,35 @@ ORDER BY parent_id ASC, sort_order ASC, menu_id ASC`, roleIDs)
 	return items, nil
 }
 
+type roleSnapshotKey struct{}
+type roleSnapshot struct {
+	repo   *Repository
+	tx     *sqlx.Tx
+	userID int64
+	load   func() ([]int64, error)
+	posts  func() ([]domain.PostRecord, error)
+}
+
+// WithRoleSnapshot shares one direct + inherited role lookup for the roles,
+// permissions and menus of one subject in this read transaction only.
+func (r *Repository) WithRoleSnapshot(ctx context.Context, userID int64) context.Context {
+	tx, _ := store.SQLXFromContext(ctx).(*sqlx.Tx)
+	if tx == nil || userID <= 0 {
+		return ctx
+	}
+	memo := &roleSnapshot{repo: r, tx: tx, userID: userID}
+	memo.posts = sync.OnceValues(func() ([]domain.PostRecord, error) { return r.loadUserPosts(ctx, userID) })
+	scoped := context.WithValue(ctx, roleSnapshotKey{}, memo)
+	memo.load = sync.OnceValues(func() ([]int64, error) { return r.loadEffectiveRoleIDs(scoped, userID) })
+	return scoped
+}
 func (r *Repository) listEffectiveRoleIDs(ctx context.Context, userID int64) ([]int64, error) {
+	if memo, ok := ctx.Value(roleSnapshotKey{}).(*roleSnapshot); ok && memo.repo == r && memo.userID == userID && memo.tx == store.SQLXFromContext(ctx) {
+		return memo.load()
+	}
+	return r.loadEffectiveRoleIDs(ctx, userID)
+}
+func (r *Repository) loadEffectiveRoleIDs(ctx context.Context, userID int64) ([]int64, error) {
 	if userID <= 0 {
 		return []int64{}, nil
 	}
@@ -247,7 +276,7 @@ LIMIT ?`), userID, authorizationSetQueryMaxIDs+1); err != nil {
 	}
 	postIDs := []int64{}
 	if r.users != nil {
-		posts, err := r.users.ListAuthorizationPosts(ctx, userID)
+		posts, err := r.ListUserPosts(ctx, userID)
 		if err != nil {
 			return nil, err
 		}
@@ -316,6 +345,13 @@ func (r *Repository) ListUserDepartments(ctx context.Context, userID int64) ([]d
 }
 
 func (r *Repository) ListUserPosts(ctx context.Context, userID int64) ([]domain.PostRecord, error) {
+	if memo, ok := ctx.Value(roleSnapshotKey{}).(*roleSnapshot); ok && memo.repo == r && memo.userID == userID && memo.tx == store.SQLXFromContext(ctx) {
+		return memo.posts()
+	}
+	return r.loadUserPosts(ctx, userID)
+}
+
+func (r *Repository) loadUserPosts(ctx context.Context, userID int64) ([]domain.PostRecord, error) {
 	if r == nil || r.users == nil {
 		return []domain.PostRecord{}, nil
 	}
@@ -1129,12 +1165,12 @@ WHERE id IN (?) AND isDeleted = 0 AND TRIM(COALESCE(permission, '')) <> ''`, ids
 
 func (r *Repository) CreateMenu(ctx context.Context, record domain.MenuRecord, operatorID int64) error {
 	return r.exec(ctx, `INSERT INTO sys_menu (id, name, parentId, sortOrder, path, component, icon, type, permission, featureCode, isFrame, isCache, visible, status, remark, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
-		record.MenuID, strings.TrimSpace(record.Name), record.ParentID, record.SortOrder, record.Path, nullableString(record.Component), nullableString(record.Icon), record.Type, nullableString(record.Permission), nullableString(record.FeatureCode), record.IsFrame, record.IsCache, record.Visible, record.Status, nullableString(record.Remark), nullableInt64(operatorID), nullableInt64(operatorID))
+		record.MenuID, strings.TrimSpace(record.Name), record.ParentID, record.SortOrder, record.Path, nullableString(record.Component), nullableString(record.Icon), record.Type, nullableString(record.Permission), nullableString(record.FeatureCode), record.IsFrame != 0, record.IsCache != 0, record.Visible != 0, record.Status, nullableString(record.Remark), nullableInt64(operatorID), nullableInt64(operatorID))
 }
 
 func (r *Repository) UpdateMenu(ctx context.Context, record domain.MenuRecord, operatorID int64) error {
 	return r.exec(ctx, `UPDATE sys_menu SET name = ?, parentId = ?, sortOrder = ?, path = ?, component = ?, icon = ?, type = ?, permission = ?, featureCode = ?, isFrame = ?, isCache = ?, visible = ?, status = ?, remark = ?, updaterId = ?, updateTime = NOW() WHERE id = ? AND isDeleted = 0`,
-		strings.TrimSpace(record.Name), record.ParentID, record.SortOrder, record.Path, nullableString(record.Component), nullableString(record.Icon), record.Type, nullableString(record.Permission), nullableString(record.FeatureCode), record.IsFrame, record.IsCache, record.Visible, record.Status, nullableString(record.Remark), nullableInt64(operatorID), record.MenuID)
+		strings.TrimSpace(record.Name), record.ParentID, record.SortOrder, record.Path, nullableString(record.Component), nullableString(record.Icon), record.Type, nullableString(record.Permission), nullableString(record.FeatureCode), record.IsFrame != 0, record.IsCache != 0, record.Visible != 0, record.Status, nullableString(record.Remark), nullableInt64(operatorID), record.MenuID)
 }
 
 func (r *Repository) DeleteMenu(ctx context.Context, menuID int64, operatorID int64) error {
@@ -1539,7 +1575,7 @@ func (r *Repository) CountPermissionsByIDs(ctx context.Context, permissionIDs []
 }
 
 func (r *Repository) CreatePermission(ctx context.Context, record domain.PermissionRecord, operatorID int64) error {
-	return r.exec(ctx, `INSERT INTO sys_permission (id, code, featureCode, name, resourceType, method, path, status, description, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), 0)`,
+	return r.exec(ctx, `INSERT INTO sys_permission (id, code, featureCode, name, resourceType, method, path, status, description, creatorId, updaterId, createTime, updateTime, isDeleted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), FALSE)`,
 		record.PermissionID, strings.TrimSpace(record.Code), nullableString(record.FeatureCode), strings.TrimSpace(record.Name), defaultString(record.ResourceType, "API"), nullableString(record.Method), nullableString(record.Path), record.Status, nullableString(record.Description), nullableInt64(operatorID), nullableInt64(operatorID))
 }
 

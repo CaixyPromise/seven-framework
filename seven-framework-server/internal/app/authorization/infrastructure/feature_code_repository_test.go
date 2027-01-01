@@ -44,7 +44,7 @@ func TestRepositoryMapsAndPersistsAuthorizationFeatureCodes(t *testing.T) {
 		t.Fatalf("create menu: %v", err)
 	}
 
-	mock.ExpectExec(`INSERT INTO sys_permission .*featureCode`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(`INSERT INTO sys_permission .*featureCode.*isDeleted.*NOW\(\), FALSE\)`).WillReturnResult(sqlmock.NewResult(1, 1))
 	if err := repo.CreatePermission(context.Background(), domain.PermissionRecord{PermissionID: 20, Code: "system:platform:list", Name: "Platform", FeatureCode: "platform.control"}, 1); err != nil {
 		t.Fatalf("create permission: %v", err)
 	}

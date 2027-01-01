@@ -1187,7 +1187,13 @@ func (s *Service) dispatch(ctx context.Context, deliveryID string, attempt ...in
 		}
 	}
 	if delivery.ExternalTargetID != nil {
-		return s.dispatchExternal(ctx, delivery, channel)
+		if delivery.ChannelType == domain.ChannelTypeEmail {
+			if err := s.hydrateMailRecipient(ctx, delivery, channel); err != nil {
+				return s.repo.MarkDeliveryFailed(ctx, deliveryID, delivery.RetryCount+1, "MAIL_TARGET_UNAVAILABLE")
+			}
+		} else {
+			return s.dispatchExternal(ctx, delivery, channel)
+		}
 	}
 	if domain.IsStaticHTTPChannelType(delivery.ChannelType) {
 		return s.dispatchStaticHTTP(ctx, delivery, channel)

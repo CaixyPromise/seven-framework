@@ -20,6 +20,14 @@ export default defineConfig({
       '/api': {
         target: devApiTarget,
         changeOrigin: true,
+        configure(proxy) {
+          // Forward an abrupt SSE upstream close instead of leaving fetch half-open.
+          proxy.on('proxyRes', (upstream, _request, client) => {
+            if (upstream.headers['content-type']?.startsWith('text/event-stream')) {
+              upstream.once('aborted', () => client.destroy());
+            }
+          });
+        },
       },
     },
   },

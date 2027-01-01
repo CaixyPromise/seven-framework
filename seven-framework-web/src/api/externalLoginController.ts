@@ -652,3 +652,15 @@ export async function revokeExternalOAuthToken(
   const result = unwrapApiData(response, '撤销外部OAuth令牌失败');
   return result?.revoked !== false;
 }
+
+export async function startGitHubBinding(target = '/account/settings?tab=security') {
+  const result = await request<{ data: { redirectUrl: string } }>(
+    '/api/external-login/me/github/start?responseMode=json&redirectAfterLogin=' + encodeURIComponent(target),
+    { method: 'GET' },
+  );
+  const url = new URL(result.data.redirectUrl);
+  if (url.origin !== 'https://github.com' || url.pathname !== '/login/oauth/authorize') {
+    throw new Error('请检查 GitHub 应用的授权地址');
+  }
+  window.location.assign(url.href);
+}

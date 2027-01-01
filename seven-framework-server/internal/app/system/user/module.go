@@ -149,6 +149,10 @@ func (m *Module) BindManagedSessions(sessions ssofacade.ManagedSessionFacade) {
 	m.service.BindManagedSessions(sessions)
 }
 
+func (m *Module) BindAuthorizationChanged(notify authorizationfacade.StageAuthorization) {
+	m.service.BindAuthorizationChanged(notify)
+}
+
 // BindCacheInvalidations connects user-owned authorization-affecting writes
 // to the narrow cache-governance Facade. It deliberately does not reach into
 // authorization application internals.

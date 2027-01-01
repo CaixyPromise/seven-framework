@@ -63,6 +63,14 @@ type Manager interface {
 	Snapshot(ctx context.Context) RuntimeSnapshot
 }
 
+// RefreshRecorder is optional when metrics are disabled.
+func RefreshRecorder(m Manager) *metrics.Refresh {
+	if mgr, ok := m.(*manager); ok && mgr != nil && mgr.recorder != nil {
+		return mgr.recorder.Refresh
+	}
+	return nil
+}
+
 type manager struct {
 	exports       exportHealth
 	cfg           config.ObservabilityConfig

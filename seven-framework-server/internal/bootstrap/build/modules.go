@@ -18,6 +18,7 @@ import (
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/platform"
 	platformfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/platform/facade"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/setup"
+
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/sso"
 	ssofacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/sso/facade"
 	systemadmin "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin"
@@ -97,6 +98,8 @@ func Modules(deps bootstrapruntime.ModuleDeps) ([]core.Module, error) {
 		modules = append(modules, authorizationModule)
 		if notificationModule != nil {
 			notificationModule.BindAuthorization(authFacade)
+			authorizationModule.BindAuthorizationChanged(notificationModule.AuthorizationChanged)
+			userModule.BindAuthorizationChanged(notificationModule.AuthorizationChanged)
 		}
 		userModule.BindAuthorization(authFacade)
 		userModule.BindPermissions(permissionFacade)
@@ -288,6 +291,7 @@ func Modules(deps bootstrapruntime.ModuleDeps) ([]core.Module, error) {
 	}
 
 	observabilityModule, err := observability.Install(deps, observability.Dependencies{
+		Notifications: notificationFacade, Validator: notificationModule, Operations: adminFacades.Operation,
 		AuditEvents: ssoFacades.AuditEvents,
 		Clients:     ssoFacades.Clients,
 		Sessions:    ssoFacades.Sessions,

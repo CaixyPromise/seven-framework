@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Button, Modal, message, Tag, Space, Popconfirm, Tree, Card } from 'antd';
+import { matchingMenus } from '@/lib/navigation/menuSelection';
+import { Button, Input, Empty, Modal, message, Tag, Space, Popconfirm, Tree, Card } from 'antd';
 import type { DataNode } from 'antd/es/tree';
 import {
   PlusOutlined,
@@ -24,7 +25,6 @@ import {
 import { MenuForm } from './components/MenuForm';
 import type { MenuFormRef } from './components/MenuForm';
 import { usePermissionFlags } from '@/hooks/auth';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 import { MENU_PERMISSIONS } from '@/lib/auth/permissionCodes';
 
 function getAllKeys(tree: API.MenuVO[]): React.Key[] {
@@ -51,12 +51,12 @@ export default function MenuManagementPage() {
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [currentMenu, setCurrentMenu] = useState<API.MenuVO | undefined>();
+  const [search, setSearch] = useState('');
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>();
   const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
   const formRef = useRef<MenuFormRef>(null);
-  const invalidateAuthAuthorization = () => {
-    void queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
+  const invalidateGrantTree = () => {
+    void queryClient.invalidateQueries({ queryKey: ['role-grant-menu-tree'] });
   };
 
     // 获取菜单树
@@ -67,14 +67,16 @@ export default function MenuManagementPage() {
 
   const menuTree = useMemo(() => menuTreeData?.data ?? [], [menuTreeData?.data]);
   const allMenuKeys = useMemo(() => getAllKeys(menuTree), [menuTree]);
-  const effectiveExpandedKeys = expandedKeys ?? allMenuKeys;
+  const filtered = useMemo(() => matchingMenus(menuTree, search), [menuTree, search]);
+  const searching = Boolean(search.trim());
+  const effectiveExpandedKeys = searching ? getAllKeys(filtered) : expandedKeys ?? allMenuKeys;
 
   // 创建菜单
   const createMenuMutation = useMutation({
     mutationFn: (body: Parameters<typeof createMenu>[0]) => createMenu(body),
     onSuccess: () => {
       message.success('菜单创建成功');
-      invalidateAuthAuthorization();
+      invalidateGrantTree();
       refetch();
       setModalVisible(false);
       setCurrentMenu(undefined);
@@ -89,7 +91,7 @@ export default function MenuManagementPage() {
     mutationFn: (body: Parameters<typeof updateMenu>[0]) => updateMenu(body),
     onSuccess: () => {
       message.success('菜单更新成功');
-      invalidateAuthAuthorization();
+      invalidateGrantTree();
       refetch();
       setModalVisible(false);
       setCurrentMenu(undefined);
@@ -104,7 +106,7 @@ export default function MenuManagementPage() {
     mutationFn: (params: Parameters<typeof deleteMenu>[0]) => deleteMenu(params),
     onSuccess: () => {
       message.success('菜单删除成功');
-      invalidateAuthAuthorization();
+      invalidateGrantTree();
       refetch();
     },
     onError: error => {
@@ -149,14 +151,16 @@ export default function MenuManagementPage() {
         padding: '4px 0',
         width: '100%'
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap', minWidth: 0, overflowWrap: 'anywhere' }}>
           {getMenuTypeIcon(node.type)}
           <span style={{ fontWeight: 500 }}>{node.name}</span>
           <Tag color={getMenuTypeColor(node.type)}>
             {getMenuTypeText(node.type)}
           </Tag>
 
-          {/* 路由地址 */}
+          <span style={{ color: 'var(--ant-color-text-secondary, #667085)', fontSize: 12 }}>
+            排序 {node.sortOrder ?? 0}
+          </span>
           {node.path && (
             <Tag color="cyan">
               {node.path}
@@ -165,13 +169,13 @@ export default function MenuManagementPage() {
 
           {/* 权限标识 */}
           {node.permission && (
-            <Tag color="purple">
+            <Tag style={{ whiteSpace: 'normal' }}>
               {node.permission}
             </Tag>
           )}
 
           {/* 状态标签 */}
-          {node.visible === 1 && (
+          {node.visible === 0 && (
             <Tag icon={<EyeInvisibleOutlined />} color="default">隐藏</Tag>
           )}
           {node.status === 1 && (
@@ -180,7 +184,7 @@ export default function MenuManagementPage() {
         </div>
 
         <Space size="small" onClick={(e) => e.stopPropagation()}>
-          {canCreateMenu ? (
+          {canCreateMenu && node.type !== 'F' ? (
             <Button
               type="text"
               size="small"
@@ -213,7 +217,7 @@ export default function MenuManagementPage() {
                 <div>
                   <div>确定要删除菜单 <strong>&quot;{node.name}&quot;</strong> 吗？</div>
                   <div style={{ color: '#ff4d4f', fontSize: 12, marginTop: 4 }}>
-                    删除后不可恢复，且会删除所有子菜单！
+                    删除后无法恢复。请先移除子菜单并解除角色关联。
                   </div>
                 </div>
               }
@@ -299,7 +303,11 @@ export default function MenuManagementPage() {
         await createMenuMutation.mutateAsync(values);
       } else if (currentMenu?.id) {
         await updateMenuMutation.mutateAsync({
+          featureCode: currentMenu.featureCode,
+          isFrame: currentMenu.isFrame,
+          isCache: currentMenu.isCache,
           ...values,
+          parentId: values.parentId ?? '0',
           id: currentMenu.id,
         });
       }
@@ -334,7 +342,7 @@ export default function MenuManagementPage() {
     }
   };
 
-  const treeData = convertToTreeData(menuTree);
+  const treeData = convertToTreeData(filtered);
 
   return (
     <>
@@ -343,13 +351,18 @@ export default function MenuManagementPage() {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginBottom: 16
+          flexWrap: 'wrap', gap: 12, marginBottom: 16
         }}>
-          <h3 style={{ margin: 0 }}>菜单树</h3>
+          <Space wrap>
+            <h3 style={{ margin: 0 }}>菜单树</h3>
+            <Input.Search allowClear placeholder="搜索名称、路由或权限标识" aria-label="搜索菜单"
+              value={search} onChange={(event) => setSearch(event.target.value)} style={{ width: 258 }} />
+          </Space>
           <Space>
             <Button
               type="default"
               icon={<ReloadOutlined />}
+              disabled={searching}
               onClick={handleExpandAll}
             >
               {effectiveExpandedKeys.length === 0 ? '展开全部' : '收起全部'}
@@ -375,10 +388,10 @@ export default function MenuManagementPage() {
 
         {treeData.length > 0 ? (
           <div style={{
-            background: '#fafafa',
+            overflowX: 'auto',
             padding: 16,
             borderRadius: 6,
-            border: '1px solid #d9d9d9',
+            border: '1px solid var(--ant-color-border-secondary, #edf0f3)',
             minHeight: 400
           }}>
             <Tree
@@ -392,11 +405,11 @@ export default function MenuManagementPage() {
             />
           </div>
         ) : (
-          <div style={{
+          searching ? <Empty description="没有匹配的菜单或操作" /> : <div style={{
             textAlign: 'center',
             padding: 60,
             color: '#999',
-            background: '#fafafa',
+            overflowX: 'auto',
             borderRadius: 6,
             border: '1px dashed #d9d9d9'
           }}>

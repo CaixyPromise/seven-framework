@@ -102,6 +102,11 @@ func (h *Handler) StartCurrentUserBinding(ctx context.Context, reqCtx *app.Reque
 		response.Error(reqCtx, err)
 		return
 	}
+	if string(reqCtx.Query("responseMode")) == "json" {
+		reqCtx.Header("Cache-Control", "no-store")
+		response.Success(reqCtx, map[string]string{"redirectUrl": result.RedirectURL})
+		return
+	}
 	reqCtx.Redirect(302, []byte(result.RedirectURL))
 }
 
