@@ -15,6 +15,7 @@ import (
 
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/notification/domain"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/notification/facade"
+	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	dbstore "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/datasource/store"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/shared/xid"
 )
@@ -238,6 +239,48 @@ func TestPublishExternalTargetIsEncryptedIdempotentAndDoesNotCreateInboxRecipien
 	}
 	if got := countOutboxEvent(repo.outbox, domain.OutboxEventNotificationDispatch); got != 1 {
 		t.Fatalf("external-only publish dispatch events=%d, want 1", got)
+	}
+}
+
+func TestPublishExternalContentOptInIsPartOfIdempotency(t *testing.T) {
+	for _, include := range []bool{false, true} {
+		t.Run(fmt.Sprintf("include=%t", include), func(t *testing.T) {
+			repo := newExternalTestRepository()
+			repo.channels["app"] = enterpriseTestChannel(t, domain.ChannelTypeFeishuApp, "app", `{"appId":"cli_test"}`, "{}")
+			svc := newExternalTestService(t, repo, nil)
+			req := facade.PublishRequest{
+				EventKey: "monitor.warning", IdempotencyKey: "incident-1", Title: "Notice", Content: "Incident summary",
+				ExternalRecipients: []facade.ExternalRecipient{{
+					ConnectionRef: "app", IdentityKind: facade.ExternalIdentityFeishuOpenID, Subject: "ou_test",
+				}},
+				IncludeExternalContent: include,
+			}
+			if _, err := svc.Publish(t.Context(), req); err != nil {
+				t.Fatal(err)
+			}
+			// Existing title-only deliveries must keep their pre-opt-in fingerprint.
+			for _, n := range repo.notifications {
+				if !include && n.RequestFingerprint != "ab4b7b9062c7ff483cd607555b59210d62e9dcd45c7c32e6aa6a887f57f2f298" {
+					t.Fatal("legacy notification fingerprint changed")
+				}
+			}
+			if retry, err := svc.Publish(t.Context(), req); err != nil || !retry.Duplicate {
+				t.Fatalf("same opt-in should be a duplicate: %v", err)
+			}
+			req.IncludeExternalContent = !include
+			_, err := svc.Publish(t.Context(), req)
+			if e := apperrors.From(err); e == nil || e.Code() != apperrors.CodeObjectStateInvalid {
+				t.Fatalf("changed opt-in must conflict: %v", err)
+			}
+			if len(repo.deliveries) != 1 {
+				t.Fatalf("got %d deliveries, want one", len(repo.deliveries))
+			}
+			for _, d := range repo.deliveries {
+				if strings.Contains(d.RenderedText, req.Content) != include {
+					t.Fatal("original delivery did not preserve the caller's content choice")
+				}
+			}
+		})
 	}
 }
 
@@ -1236,6 +1279,8 @@ func TestPublishEmailUsesEncryptedRecipientAndOneEscapedDelivery(t *testing.T) {
 	if _, err := svc.Publish(ctx, req); err != nil {
 		t.Fatal(err)
 	}
+	// The enterprise-app excerpt switch does not change an email's rendering.
+	req.IncludeExternalContent = true
 	if r, err := svc.Publish(ctx, req); err != nil || !r.Duplicate || len(repo.deliveries) != 1 {
 		t.Fatal("expected one email delivery", err)
 	}

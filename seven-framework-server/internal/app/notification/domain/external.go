@@ -133,6 +133,7 @@ type ExternalRecipientFingerprint struct {
 	IdentityKind       string `json:"identityKind"`
 	SubjectDigest      string `json:"subjectDigest"`
 	ProviderParamsJSON string `json:"providerParamsJson"`
+	IncludeContent     bool   `json:"includeContent,omitempty"`
 }
 
 type StaticRouteFingerprint struct {

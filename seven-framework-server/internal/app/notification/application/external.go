@@ -153,7 +153,7 @@ func (s *Service) prepareExternalRecipients(ctx context.Context, recipients []fa
 	return prepared, warnings, nil
 }
 
-func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, incoming *domain.LogicalNotification, audience domain.AudienceSnapshot, recipients []facade.ExternalRecipient, staticRoutes []facade.StaticRoute, receipt *facade.PublishReceipt) ([]facade.ProviderParameterWarning, error) {
+func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, incoming *domain.LogicalNotification, audience domain.AudienceSnapshot, request facade.PublishRequest, receipt *facade.PublishReceipt) ([]facade.ProviderParameterWarning, error) {
 	if existing == nil || incoming == nil || receipt == nil {
 		return nil, fmt.Errorf("notification idempotency state is invalid")
 	}
@@ -161,11 +161,11 @@ func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, 
 	if err != nil {
 		return nil, err
 	}
-	warnings, err := s.matchExistingExternalTargets(ctx, targets, recipients)
+	warnings, err := s.matchExistingExternalTargets(ctx, targets, request.ExternalRecipients)
 	if err != nil {
 		return nil, err
 	}
-	routes, err := s.matchExistingStaticRoutes(ctx, existing, staticRoutes)
+	routes, err := s.matchExistingStaticRoutes(ctx, existing, request.StaticRoutes)
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +177,7 @@ func (s *Service) applyExistingDirectIdempotency(ctx context.Context, existing, 
 			IdentityKind:       target.IdentityKind,
 			SubjectDigest:      target.SubjectDigest,
 			ProviderParamsJSON: normalizedProviderParamsJSON(target.ProviderParamsJSON),
+			IncludeContent:     request.IncludeExternalContent && domain.IsEnterpriseApplicationChannelType(target.ProviderCode),
 		})
 	}
 	comparison := *incoming
@@ -294,6 +295,7 @@ func (s *Service) externalRecipientFingerprints(items []preparedExternalRecipien
 			IdentityKind:       item.identityKind,
 			SubjectDigest:      item.subjectDigest,
 			ProviderParamsJSON: item.providerParamsJSON,
+			IncludeContent:     item.includeContent,
 		})
 	}
 	return result
