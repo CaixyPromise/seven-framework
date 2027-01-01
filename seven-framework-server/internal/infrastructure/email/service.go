@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"mime/quotedprintable"
 	"net"
 	"net/mail"
 	"net/smtp"
@@ -32,6 +35,7 @@ type ChallengeOTPRequest struct {
 }
 
 type Message struct {
+	ID      string
 	From    string
 	To      string
 	Subject string
@@ -201,7 +205,9 @@ func (s *MockCaptureStore) Capture(ctx context.Context, scene, toEmail, code str
 }
 
 type SMTPProvider struct {
-	cfg config.EmailConfig
+	roots      *x509.CertPool
+	serverName string
+	cfg        config.EmailConfig
 }
 
 func NewSMTPProvider(cfg config.EmailConfig) (*SMTPProvider, error) {
@@ -211,12 +217,29 @@ func NewSMTPProvider(cfg config.EmailConfig) (*SMTPProvider, error) {
 	return &SMTPProvider{cfg: cfg}, nil
 }
 
+// NewVerifiedSMTPProvider separates the verified TLS identity from the dial address.
+func NewVerifiedSMTPProvider(cfg config.EmailConfig, name string) (*SMTPProvider, error) {
+	if name == "" || cfg.SMTP.SkipVerify || cfg.SMTP.StartTLS == cfg.SMTP.UseTLS {
+		return nil, fmt.Errorf("verified SMTP requires exactly one TLS mode and a server name")
+	}
+	p, err := NewSMTPProvider(cfg)
+	if err != nil {
+		return nil, err
+	}
+	p.serverName = name
+	return p, nil
+}
+
 func (p *SMTPProvider) Send(ctx context.Context, message Message) error {
 	if p == nil {
 		return fmt.Errorf("smtp provider is not configured")
 	}
+	if p.serverName != "" {
+		return p.sendVerified(ctx, message)
+	}
 	host := strings.TrimSpace(p.cfg.SMTP.Host)
-	addr := fmt.Sprintf("%s:%d", host, p.cfg.SMTP.Port)
+	addr := net.JoinHostPort(host, fmt.Sprint(p.cfg.SMTP.Port))
+
 	timeout := p.cfg.SMTP.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
@@ -227,6 +250,7 @@ func (p *SMTPProvider) Send(ctx context.Context, message Message) error {
 		return err
 	}
 	defer conn.Close()
+
 	var client *smtp.Client
 	if p.cfg.SMTP.UseTLS {
 		tlsConn := tls.Client(conn, &tls.Config{ServerName: host, InsecureSkipVerify: p.cfg.SMTP.SkipVerify}) //nolint:gosec
@@ -265,7 +289,9 @@ func (p *SMTPProvider) Send(ctx context.Context, message Message) error {
 	if err != nil {
 		return err
 	}
-	_, err = writer.Write([]byte(buildMIMEMessage(message)))
+	content := buildMIMEMessage(message)
+
+	_, err = writer.Write([]byte(content))
 	if closeErr := writer.Close(); err == nil {
 		err = closeErr
 	}
@@ -330,4 +356,23 @@ func extractAddress(value string) string {
 		return parsed.Address
 	}
 	return strings.TrimSpace(value)
+}
+
+// Bound UTF-8 lines for SMTP clients, including long links and inline styles.
+func verifiedMIME(m Message) string {
+	var out bytes.Buffer
+	boundary := "=_seven_alternative"
+	if raw, e := hex.DecodeString(m.ID); e == nil && len(raw) == 16 {
+		fmt.Fprintf(&out, "Message-ID: <%s@seven.local>\r\n", m.ID)
+	}
+	fmt.Fprintf(&out, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"%s\"\r\n\r\n", m.From, m.To, m.Subject, boundary)
+	for _, part := range []struct{ typ, body string }{{"plain", m.Text}, {"html", m.HTML}} {
+		fmt.Fprintf(&out, "--%s\r\nContent-Type: text/%s; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n", boundary, part.typ)
+		w := quotedprintable.NewWriter(&out)
+		_, _ = w.Write([]byte(part.body))
+		_ = w.Close()
+		out.WriteString("\r\n")
+	}
+	fmt.Fprintf(&out, "--%s--\r\n", boundary)
+	return out.String()
 }

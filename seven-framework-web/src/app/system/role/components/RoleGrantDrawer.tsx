@@ -1,3 +1,4 @@
+import { matchingMenus, selectMenu } from '@/lib/navigation/menuSelection';
 import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -36,7 +37,6 @@ import type {
   RoleGrantPreview,
 } from '@/api/roleGrantController';
 import type { ConfigGroup, ConfigItem } from '@/types/config';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 
 type KeyValue = string | number;
 
@@ -73,7 +73,15 @@ function toMenuTree(items: API.MenuVO[] = []): DataNode[] {
     .filter((item) => item.id !== undefined)
     .map((item) => ({
       key: String(item.id),
-      title: item.name || String(item.id),
+      title: (
+        <Space size={6} wrap>
+          {item.name || String(item.id)}
+          {item.type === 'F' && <Tag color="blue">操作</Tag>}
+          {item.status === 1 && <Tag>停用</Tag>}
+          {item.visible === 0 && item.type !== 'F' && <Tag>隐藏</Tag>}
+          {item.permission && <Typography.Text type="secondary" code>{item.permission}</Typography.Text>}
+        </Space>
+      ),
       children: toMenuTree(item.children),
     }));
 }
@@ -129,6 +137,7 @@ export function RoleGrantDrawer({
   onCommitted,
 }: RoleGrantDrawerProps) {
   const queryClient = useQueryClient();
+  const [menuSearch, setMenuSearch] = useState('');
   const [menuIds, setMenuIds] = useState<string[]>([]);
   const [permissionIds, setPermissionIds] = useState<React.Key[]>([]);
   const [dataScope, setDataScope] = useState(5);
@@ -153,6 +162,7 @@ export function RoleGrantDrawer({
     queryFn: async () => (await getMenuTree()).data ?? [],
     enabled: open,
   });
+  const matchedMenus = useMemo(() => matchingMenus(menuQuery.data ?? [], menuSearch), [menuQuery.data, menuSearch]);
   const deptQuery = useQuery({
     queryKey: ['role-grant-dept-tree'],
     queryFn: async () => (await getDeptTree()).data ?? [],
@@ -190,6 +200,7 @@ export function RoleGrantDrawer({
     const snapshot = snapshotQuery.data;
     if (!open || !snapshot) return;
     const timer = window.setTimeout(() => {
+      setMenuSearch('');
       setMenuIds(snapshot.menuIds.map(String));
       setPermissionIds(snapshot.permissionIds.map(String));
       setDataScope(snapshot.dataScope);
@@ -311,11 +322,7 @@ export function RoleGrantDrawer({
       const response = await commitRoleGrantBundle(roleId, buildBundle(newIdempotencyKey(roleId)));
       message.success(response.data?.changed ? '角色授权已原子提交' : '角色授权没有变化');
       setPreviewOpen(false);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['role-grant-snapshot', roleId] }),
-        queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY }),
-        queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: ['role-grant-snapshot', roleId] });
       onCommitted?.();
       onClose();
     } catch (error) {
@@ -352,7 +359,27 @@ export function RoleGrantDrawer({
             items={[
               {
                 key: 'menus', label: `菜单 (${menuIds.length})`,
-                children: <Tree checkable disabled={rootReadonly} defaultExpandAll treeData={toMenuTree(menuQuery.data)} checkedKeys={menuIds} onCheck={(keys) => setMenuIds(checkedKeys(keys))} />,
+                children: (
+                  <Space orientation="vertical" style={{ width: '100%' }}>
+                    <Typography.Text type="secondary">
+                      勾选页面会带上上级目录。编辑、发布等操作请分别勾选。取消目录会移除所有下级勾选，包括搜索未显示的项。
+                    </Typography.Text>
+                    <Input.Search allowClear placeholder="搜索名称、路由或权限标识" aria-label="搜索授权菜单"
+                      value={menuSearch} onChange={(event) => setMenuSearch(event.target.value)} />
+                    {matchedMenus.length === 0 && <Typography.Text type="secondary">没有匹配的菜单或操作</Typography.Text>}
+                    <Tree
+                      key={menuSearch.trim()}
+                      defaultExpandAll={Boolean(menuSearch.trim())}
+                      checkable checkStrictly blockNode
+                      disabled={rootReadonly}
+                      treeData={toMenuTree(matchedMenus)}
+                      checkedKeys={menuIds}
+                      onCheck={(_, info) => setMenuIds((current) =>
+                        selectMenu(menuQuery.data ?? [], current, String(info.node.key), info.checked)
+                      )}
+                    />
+                  </Space>
+                ),
               },
               {
                 key: 'permissions', label: `直接权限 (${permissionIds.length})`,

@@ -23,7 +23,7 @@ func (r *Repository) ClaimAttempt(ctx context.Context, id string, attempt int) (
 func (r *Repository) SweepMail(ctx context.Context, scope string, before time.Time) error {
 	db := dbstore.SQLXExecutor(ctx, r.db)
 	const standalone = `SELECT d.deliveryId FROM sys_notification_delivery d JOIN sys_notification_channel c ON c.channelCode=d.channelCode AND c.isDeleted=0 WHERE (c.scopeId=? OR (c.scopeId IS NULL AND ?='local')) AND d.channelType='EMAIL' AND d.status='SENDING' AND d.updateTime<? AND d.isDeleted=0 AND d.externalTargetId IS NULL AND d.notificationId IS NULL ORDER BY d.updateTime LIMIT 50`
-	const linked = `SELECT d.deliveryId FROM sys_notification_delivery d JOIN sys_notification c ON c.id=d.notificationId WHERE (c.scopeId=? OR (c.scopeId IS NULL AND ?='local')) AND d.channelType='EMAIL' AND d.status='SENDING' AND d.updateTime<? AND d.isDeleted=0 AND d.externalTargetId IS NULL ORDER BY d.updateTime LIMIT 50`
+	const linked = `SELECT d.deliveryId FROM sys_notification_delivery d JOIN sys_notification c ON c.id=d.notificationId WHERE (c.scopeId=? OR (c.scopeId IS NULL AND ?='local')) AND d.channelType='EMAIL' AND d.status='SENDING' AND d.updateTime<? AND d.isDeleted=0 AND d.notificationId IS NOT NULL ORDER BY d.updateTime LIMIT 50`
 	for _, query := range []string{standalone, linked} {
 		var ids []string
 		err := sqlx.SelectContext(ctx, db, &ids, db.Rebind(r.inboxSQL(query)), scope, scope, before)

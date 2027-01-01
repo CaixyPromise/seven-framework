@@ -139,3 +139,107 @@ func assertNoInboxRealtimeEvent(t *testing.T, events <-chan domain.InboxChangedI
 	case <-time.After(40 * time.Millisecond):
 	}
 }
+
+func TestAuthorizationHintsCoalesceAndUnsubscribeWithoutRedis(t *testing.T) {
+	bus := NewInboxRealtimeBus(nil, "test", "local", nil)
+	unrelated, stopOther := bus.SubscribeAuthorizationChanges(84)
+	defer stopOther()
+	one, stop := bus.SubscribeAuthorizationChanges(42)
+	two, stopTwo := bus.SubscribeAuthorizationChanges(42)
+	defer stopTwo()
+	inbox, stopInbox := bus.SubscribeInboxChanges(42)
+	defer stopInbox()
+	for range 100 {
+		bus.hub.authorizationChanged([]int64{42})
+	}
+	if len(one) != 1 || len(two) != 1 || len(inbox) != 0 || len(unrelated) != 0 {
+		t.Fatal("expected a single invalidation per stream and no inbox events")
+	}
+	<-one
+	<-two
+	stop()
+	stop()
+	bus.hub.authorizationChanged([]int64{42})
+	if len(one) != 0 || len(two) != 1 {
+		t.Fatal("disconnected subscription still received events")
+	}
+}
+
+func TestAuthorizationHintsUseOnlyTheirScopeAndDoNotEcho(t *testing.T) {
+	mini := miniredis.RunT(t)
+	client := redisclient.NewClient(&redisclient.Options{Addr: mini.Addr()})
+	defer client.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	listen := func(scope string, userID int64) <-chan struct{} {
+		b := NewInboxRealtimeBus(client, "test", scope, nil)
+		b.Start(ctx)
+		waitInboxRealtimeBusReady(t, b)
+		stream, stop := b.SubscribeAuthorizationChanges(userID)
+		t.Cleanup(stop)
+		return stream
+	}
+	peer := listen("local", 42)
+	unrelated := listen("local", 84)
+	other := listen("other", 42)
+	source := NewInboxRealtimeBus(client, "test", "local", nil)
+	source.Start(ctx)
+	waitInboxRealtimeBusReady(t, source)
+	self, stop := source.SubscribeAuthorizationChanges(42)
+	defer stop()
+
+	event := authorizationEvent{ID: "task:42", Users: []int64{42}}
+	source.accept(event)
+	if err := source.publishAuthorization(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	for _, stream := range []<-chan struct{}{self, peer} {
+		select {
+		case <-stream:
+		case <-time.After(time.Second):
+			t.Fatal("missing authorization hint")
+		}
+	}
+	select {
+	case <-self:
+		t.Fatal("Redis echoed a local authorization change")
+	case <-unrelated:
+		t.Fatal("unrelated session notified")
+	case <-other:
+		t.Fatal("hint escaped its scope")
+	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+func TestAuthorizationRecipientsPageByUserIDAndNeverBroadcastOnError(t *testing.T) {
+	bus := NewInboxRealtimeBus(nil, "test", "local", nil)
+	last, stop := bus.SubscribeAuthorizationChanges(201)
+	defer stop()
+	outside, stopOutside := bus.SubscribeAuthorizationChanges(202)
+	defer stopOutside()
+	commit, err := bus.StageRecipients(t.Context(), func(_ context.Context, after int64, limit int) ([]int64, error) {
+		if after == 200 {
+			return []int64{201}, nil
+		}
+		if after != 0 || limit != 200 {
+			t.Fatalf("invalid cursor %d or limit %d", after, limit)
+		}
+		ids := make([]int64, limit)
+		for i := range ids {
+			ids[i] = int64(i + 1)
+		}
+		return ids, nil
+	})
+	if err != nil || commit == nil || len(last) > 0 {
+		t.Fatal("unexpected staged result", err)
+	}
+	commit()
+	if len(last) != 1 || len(outside) != 0 {
+		t.Fatal("incorrect second page audience")
+	}
+	<-last
+	commit, err = bus.StageRecipients(t.Context(), func(context.Context, int64, int) ([]int64, error) { return nil, context.Canceled })
+	if err == nil || commit != nil || len(last) != 0 || len(outside) != 0 {
+		t.Fatal("failed lookup must not broadcast")
+	}
+}

@@ -32,7 +32,7 @@ export const MenuForm = forwardRef<MenuFormRef, MenuFormProps>(({ initialValues,
 
   // 转换菜单树为TreeSelect数据格式
   const convertToTreeSelectData = (tree: API.MenuVO[]): MenuTreeSelectNode[] => {
-    return tree.map(node => ({
+    return tree.filter(node => node.type !== 'F' && (!initialValues?.id || node.id !== initialValues.id)).map(node => ({
       value: node.id,
       title: node.name,
       children: node.children ? convertToTreeSelectData(node.children) : undefined,
@@ -48,7 +48,7 @@ export const MenuForm = forwardRef<MenuFormRef, MenuFormProps>(({ initialValues,
       initialValues={{
         type: 'C',
         status: 0,
-        visible: 0,
+        visible: 1,
         sortOrder: 0,
         ...initialValues,
       }}
@@ -147,12 +147,13 @@ export const MenuForm = forwardRef<MenuFormRef, MenuFormProps>(({ initialValues,
 
       <Form.Item
         name="visible"
-        label="是否显示"
+        label="侧栏显示"
+        extra="隐藏仅影响导航。如需撤销访问权，请调整角色授权。"
         rules={[{ required: true, message: '请选择是否显示' }]}
       >
         <Radio.Group>
-          <Radio value={0}>显示</Radio>
-          <Radio value={1}>隐藏</Radio>
+          <Radio value={1}>显示</Radio>
+          <Radio value={0}>隐藏</Radio>
         </Radio.Group>
       </Form.Item>
 

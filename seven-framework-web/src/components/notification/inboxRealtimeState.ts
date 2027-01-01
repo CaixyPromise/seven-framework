@@ -59,3 +59,33 @@ export function createInboxReconnectDecision(changeToken: string): InboxReconnec
 export function shouldApplyReconnectDecision(startNoticeID: number, currentNoticeID: number) {
   return startNoticeID === currentNoticeID;
 }
+
+// One instance per active account. Compare only the last applied state, since
+// reverting a grant can legitimately restore an earlier revision.
+export function createAuthorizationRefresh(load: () => Promise<void>) {
+  let applied: string | undefined;
+  let pending: { revision?: string } | undefined;
+  let running: Promise<void> | undefined;
+
+  async function flush() {
+    try {
+      while (pending) {
+        const { revision } = pending;
+        pending = undefined;
+        if (revision && revision === applied) continue;
+        applied = undefined;
+        await load();
+        applied = revision;
+      }
+    } finally {
+      running = undefined;
+    }
+  }
+
+  return (revision?: string) => {
+    if (!running && revision && revision === applied) return Promise.resolve();
+    pending = { revision };
+    running ??= flush();
+    return running;
+  };
+}

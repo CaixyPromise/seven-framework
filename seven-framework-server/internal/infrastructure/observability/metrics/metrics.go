@@ -17,6 +17,7 @@ import (
 )
 
 type Recorder struct {
+	Refresh    *Refresh
 	registry   *prometheus.Registry
 	datasource *sql.DB
 
@@ -62,6 +63,7 @@ func NewRecorder(datasource *sql.DB, cacheMgr cacheinfra.Manager) *Recorder {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	recorder := &Recorder{
+		Refresh:    newRefresh(registry, datasource),
 		registry:   registry,
 		datasource: datasource,
 		httpRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -140,6 +142,7 @@ func (r *Recorder) RecordHTTPRequest(method, path string, status int, duration t
 	r.httpRequests.WithLabelValues(method, path, prometheusLabelInt(status)).Inc()
 	r.httpDuration.WithLabelValues(method, path).Observe(float64(duration.Milliseconds()))
 	r.httpSeconds.WithLabelValues(method, path).Observe(duration.Seconds())
+	r.Refresh.recordHTTP(method, path, status, duration)
 	r.httpTotal.Add(1)
 	if status >= 400 && status < 500 {
 		r.http4xx.Add(1)

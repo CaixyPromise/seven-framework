@@ -58,6 +58,9 @@ func (s *Service) publishDirect(ctx context.Context, request facade.PublishReque
 		if prepareErr != nil {
 			return prepareErr
 		}
+		for i := range preparedExternal {
+			preparedExternal[i].includeContent = request.IncludeExternalContent
+		}
 		preparedStatic, staticErr := s.prepareStaticRoutes(txCtx, request.StaticRoutes)
 		if staticErr != nil {
 			return staticErr

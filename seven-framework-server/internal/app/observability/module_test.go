@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/observability/domain"
 	obsfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/observability/facade"
 	obshandler "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/observability/handler"
 	adminfacade "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/app/system/admin/facade"
@@ -32,6 +33,28 @@ func TestModulePermissionGuards(t *testing.T) {
 	})
 	module := &Module{handler: obshandler.NewHandler(fakeObservabilityService{})}
 	module.Mount(engine.Engine)
+	const metricsPath = "/observability/authorization"
+	const alerts = "/observability/alerts"
+	view := ut.Header{Key: "X-Test-Permissions", Value: "admin:observability:view"}
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", alerts, nil), apperrors.CodeNotLogin)
+	login := ut.Header{Key: "X-Test-Login", Value: "true"}
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", metricsPath+"/alerts", nil, login, view), apperrors.CodeSuccess)
+	reader := ut.PerformRequest(engine.Engine, "GET", alerts, nil, login, view)
+	assertBusinessCode(t, reader, apperrors.CodeSuccess)
+	if strings.Contains(reader.Body.String(), `"policy"`) {
+		t.Fatal("recipients exposed to reader")
+	}
+	configOnly := ut.Header{Key: "X-Test-Permissions", Value: "admin:observability:view,system:config:edit"}
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "POST", alerts, nil, login, configOnly), apperrors.CodeForbidden)
+	editor := ut.Header{Key: "X-Test-Permissions", Value: "admin:observability:view,system:config:edit,system:notification:channel:edit"}
+	if !strings.Contains(ut.PerformRequest(engine.Engine, "GET", alerts, nil, login, editor).Body.String(), `"policy"`) {
+		t.Fatal("missing editor policy")
+	}
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "POST", alerts, nil, login, view), apperrors.CodeForbidden)
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "POST", alerts, nil, login, ut.Header{Key: "X-Test-Permissions", Value: "system:config:edit"}), apperrors.CodeForbidden)
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", metricsPath, nil), apperrors.CodeNotLogin)
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", metricsPath, nil, login), apperrors.CodeForbidden)
+	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", metricsPath, nil, login, ut.Header{Key: "X-Test-Permissions", Value: "admin:observability:view"}), apperrors.CodeSuccess)
 
 	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", "/observability/overview", nil), apperrors.CodeNotLogin)
 	assertBusinessCode(t, ut.PerformRequest(engine.Engine, "GET", "/observability/overview", nil,
@@ -53,6 +76,10 @@ func TestModulePermissionGuards(t *testing.T) {
 }
 
 type fakeObservabilityService struct{}
+
+func (fakeObservabilityService) RefreshMetrics(context.Context, string, string) (*obsfacade.RefreshVO, error) {
+	return &obsfacade.RefreshVO{}, nil
+}
 
 func (fakeObservabilityService) GetOverview(context.Context, string, string) (*obsfacade.OverviewVO, error) {
 	return &obsfacade.OverviewVO{GeneratedAt: time.Now().UTC(), SelectedPlatformKey: "sso", RangeKey: "24h"}, nil
@@ -92,4 +119,17 @@ func splitPermissions(raw string) []string {
 		}
 	}
 	return result
+}
+
+func (fakeObservabilityService) Alerts(context.Context) (*obsfacade.AlertCenter, error) {
+	book := domain.DefaultAlerts()
+	book.Overrides = map[string]*domain.Delivery{"redis": {Policy: &domain.Policy{Users: []string{"3"}}}}
+	return &obsfacade.AlertCenter{Book: &book}, nil
+}
+func (fakeObservabilityService) UpdateAlert(context.Context, obsfacade.AlertUpdate) (*obsfacade.AlertCenter, error) {
+	return &obsfacade.AlertCenter{}, nil
+}
+
+func (fakeObservabilityService) AlertTasks(context.Context, string) (map[string]obsfacade.TaskProgress, error) {
+	return nil, nil
 }

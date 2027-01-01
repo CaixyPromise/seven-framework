@@ -331,9 +331,12 @@ function useDebouncedValue<T>(value: T, delay = 400) {
 
 export function RuntimeLogConsole({ canStream }: RuntimeLogConsoleProps) {
   const now = dayjs();
-  const id = new URLSearchParams(window.location.search).get('traceId') || '';
+  const params = new URLSearchParams(window.location.search);
+ const id = params.get('traceId') || '';
+ const at = params.get('at') || '';
+ const around = /^\d{13}$/.test(at) && Number(at) <= now.valueOf() + 60000 ? dayjs(Number(at)) : null;
   const initialTrace = /^[a-f0-9]{32}$/.test(id) ? id : '';
-  const [mode, setMode] = useState<ConsoleMode>(initialTrace ? 'history' : 'realtime');
+  const [mode, setMode] = useState<ConsoleMode>(initialTrace || around ? 'history' : 'realtime');
   const [isLive, setIsLive] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const [isHoveringAction, setIsHoveringAction] = useState(false);
@@ -351,8 +354,8 @@ export function RuntimeLogConsole({ canStream }: RuntimeLogConsoleProps) {
     traceId: initialTrace,
     useRegex: false,
     copyN: 10,
-    startTime: toDatetimeLocal(now.subtract(1, 'hour')),
-    endTime: toDatetimeLocal(now),
+    startTime: toDatetimeLocal(around ? around.subtract(10, 'minute') : now.subtract(1, 'hour')),
+    endTime: toDatetimeLocal(around ? around.add(11, 'minute') : now),
   });
   const [selectedLogIds, setSelectedLogIds] = useState<Set<string>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string>();

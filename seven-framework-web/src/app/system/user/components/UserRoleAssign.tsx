@@ -3,11 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import { Modal, Spin, Tree, message } from 'antd';
 import type { TreeProps } from 'antd';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation } from '@tanstack/react-query';
 import { getRoleList } from '@/api/sysRoleController';
 import { assignUserRoles } from '@/api/userController';
 import { hasId, toApiIdList, toApiIdParam } from '@/lib/apiId';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 
 interface UserRoleAssignProps {
   visible: boolean;
@@ -33,7 +32,6 @@ export const UserRoleAssign: React.FC<UserRoleAssignProps> = ({
   const initialCheckedKeys = useMemo(() => currentRoleIds.map(String), [currentRoleIds]);
   const sourceKey = `${visible}:${String(userId ?? '')}:${initialCheckedKeys.join(',')}`;
   const checkedKeys = selection.sourceKey === sourceKey ? selection.keys : initialCheckedKeys;
-  const queryClient = useQueryClient();
 
   // 获取角色列表
   const { data: roleList, isLoading } = useQuery({
@@ -54,8 +52,6 @@ export const UserRoleAssign: React.FC<UserRoleAssignProps> = ({
       ),
     onSuccess: () => {
       message.success('角色分配成功');
-      void queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
       onOk(checkedKeys);
     },
     onError: error => {

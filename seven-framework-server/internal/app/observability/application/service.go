@@ -40,6 +40,8 @@ type DockerMetricsSnapshot struct {
 }
 
 type Service struct {
+	alerts     *Alerts
+	refresh    RefreshSamples
 	cfg        config.ObservabilityConfig
 	cache      domain.SnapshotStore
 	depsHealth domain.DependencyHealthProvider

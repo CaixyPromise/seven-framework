@@ -19,7 +19,7 @@ func (s *Service) AdvanceRoleGrantRevision(ctx context.Context, roleID int64, op
 	if roleID <= 0 {
 		return apperrors.Params("roleId不能为空")
 	}
-	return s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	return s.withAuthorizationInvalidationTx(ctx, s.roleMembers(roleID), func(txCtx context.Context) error {
 		role, err := s.repository.LockRoleGrant(txCtx, roleID)
 		if err != nil {
 			return err
@@ -109,7 +109,13 @@ func (s *Service) CommitRoleGrantBundle(ctx context.Context, command authorizati
 	guardPermissionIDs := uniqueInt64(append(append(append([]int64{}, []int64(command.PermissionIDs)...), observedDerivedPermissionIDs...), observedDirectPermissions[command.RoleID]...))
 	var result *authorizationfacade.RoleGrantCommitVO
 	var impactedUserCount int
-	err = s.withAuthorizationInvalidationTx(ctx, func(txCtx context.Context) error {
+	recipients := func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		if result == nil || !result.Changed || result.IdempotentReplay {
+			return nil, nil
+		}
+		return s.repository.ListUserIDsByRoleIDsPage(ctx, []int64{command.RoleID}, after, limit)
+	}
+	err = s.withAuthorizationInvalidationTx(ctx, recipients, func(txCtx context.Context) error {
 		if _, err := s.lockPermissionParents(txCtx, guardPermissionIDs); err != nil {
 			return err
 		}

@@ -1,0 +1,306 @@
+.ra header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ra .work-panel > p {
+  margin: 0 0 10px;
+  line-height: 1.7;
+}
+.ra-rule,
+.ra-event {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 17px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+.ra-rule {
+  grid-template-columns: 1.25fr 1fr 1fr auto;
+}
+.ra-rule strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.ra-rule .rf-note,
+.ra-event .rf-note {
+  margin-top: 5px;
+}
+.ra-nodes {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.ra-nodes button {
+  background: var(--tint);
+  max-width: 100%;
+  height: auto;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ra-foot {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--tint);
+  line-height: 1.65;
+}
+.ra-event {
+  grid-template-columns: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.ra-event > span {
+  align-self: start;
+}
+.ra-empty {
+  text-align: center;
+  padding: 22px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ra-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 24px;
+}
+.ra-fields .ant-input-number {
+  width: 100%;
+}
+@container (max-width:700px) {
+  .ra-rule {
+    grid-template-columns: 1fr auto;
+    gap: 10px 6px;
+  }
+  .ra-rule > div:nth-child(2) {
+    grid-area: 2/1;
+  }
+  .ra-rule > div:nth-child(3) {
+    grid-area: 2/2;
+  }
+  .ra-rule > button {
+    grid-area: 1/2;
+  }
+  .ra-event {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+
+.ra-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 2px 0 16px;
+}
+.ra-rule:has(.ra-audience) {
+  grid-template-columns: 1.25fr 0.85fr 1.2fr minmax(126px, 1fr) auto;
+}
+.ra-audience {
+  display: grid;
+  justify-items: start;
+  margin: -5px;
+  padding: 6px;
+  color: var(--ant-color-primary, #1767c0);
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  border: 0;
+  border-radius: 8px;
+  text-align: start;
+}
+.ra-audience:focus-visible {
+  outline: 2px solid currentColor;
+}
+@media (hover: hover) {
+  .ra-audience:hover {
+    background: var(--tint);
+  }
+}
+.ra-detail {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ra-rule,
+.ra-foot {
+  font-variant-numeric: tabular-nums;
+}
+.ra-foot a {
+  margin-left: 8px;
+}
+@container (max-width:900px) {
+  .ra-rule:has(.ra-audience) {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  }
+  .ra-rule .ra-audience {
+    grid-area: 2/1;
+  }
+  .ra-rule:has(.ra-audience) > button:last-of-type {
+    grid-area: 1/3;
+  }
+  .ra-rule:has(.ra-audience) > div:nth-child(3) {
+    grid-area: 2/2/3/4;
+  }
+}
+@container (max-width:700px) {
+  .ra-rule:has(.ra-audience) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .ra-rule:has(.ra-audience) > button:last-of-type {
+    grid-area: 1/2;
+  }
+  .ra-rule:has(.ra-audience) > div:nth-child(3) {
+    grid-area: 3/1/4/-1;
+  }
+  .ra-rule .ra-audience {
+    grid-area: 2/2;
+  }
+  .ra-toolbar .ant-segmented {
+    max-width: 100%;
+    overflow: auto;
+  }
+  .ra-toolbar .ant-segmented-item-label {
+    padding-inline: 7px;
+  }
+}
+
+.ra-rule > button.ant-btn {
+  justify-self: end;
+}
+.ra-rule .ra-detail {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  background: var(--tint);
+  border-radius: 6px;
+}
+.ra-rule:has(.work-bad) strong {
+  color: var(--ant-color-text);
+}
+@container (max-width:700px) {
+  .ra-rule:has(.ra-audience) {
+    grid-template-columns: minmax(0, 1fr) minmax(104px, 42%);
+  }
+  .ra-rule .ra-audience {
+    justify-self: end;
+    justify-items: end;
+    text-align: right;
+  }
+  .ra-rule .ra-audience .rf-note {
+    overflow-wrap: anywhere;
+  }
+}
+.ra-actions {
+  justify-self: end;
+}
+@container (max-width:900px) {
+  .ra-rule:has(.ra-audience) > .ra-actions {
+    grid-area: 1/3;
+  }
+  .ra-rule:has(.ra-audience) > button.ra-audience:last-of-type {
+    grid-area: 2/1;
+  }
+}
+@container (max-width:700px) {
+  .ra-rule:has(.ra-audience) > .ra-actions {
+    grid-area: 1/2;
+  }
+  .ra-rule:has(.ra-audience) > button.ra-audience:last-of-type {
+    grid-area: 2/2;
+  }
+}
+.inc-entry.ra-event {
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  grid-template-columns: auto minmax(0, 1fr) minmax(160px, 0.65fr) auto;
+  border-inline: 0;
+  border-bottom: 0;
+  padding: 14px 6px;
+  font-variant-numeric: tabular-nums;
+}
+.inc-entry.ra-event > span {
+  align-self: center;
+}
+.inc-entry .rf-note,
+.inc-content small {
+  display: block;
+}
+.inc-entry:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .inc-entry:hover {
+    background: var(--tint);
+  }
+}
+@container (max-width:600px) {
+  .inc-entry.ra-event {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px;
+  }
+  .inc-entry > span:nth-child(3) {
+    grid-area: 2/2;
+    font-size: 12px;
+  }
+  .inc-entry > span:last-child {
+    grid-area: 1/3/3/4;
+  }
+}
+.inc-content {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.inc-content h4 {
+  margin: 22px 0 10px;
+  font-size: 15px;
+}
+.inc-content small {
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  margin: 4px 0;
+}
+.inc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inc-content label {
+  display: block;
+  margin: 18px 0 6px;
+}
+.inc-content label input {
+  display: block;
+  margin-top: 6px;
+}
+.inc-content .ant-alert {
+  margin-top: 16px;
+}
+.inc-item {
+  padding: 12px 14px;
+  margin: 10px 0;
+  background: var(--ant-color-fill-quaternary);
+  border: 1px solid var(--ant-color-border-secondary);
+  border-radius: 10px;
+}
+.inc-item b {
+  color: var(--ant-color-error);
+}
+.inc-content .ant-timeline {
+  margin: 16px 0 0;
+}
+.inc-content a {
+  font-size: 13px;
+}

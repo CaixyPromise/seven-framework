@@ -11,7 +11,7 @@ import {
 } from '@ant-design/icons';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ProTable } from '@ant-design/pro-components';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useIsMounted } from '@/hooks/useIsMounted';
 import {
   getRolePage,
@@ -24,7 +24,6 @@ import { RoleForm } from './components/RoleForm';
 import type { RoleFormRef } from './components/RoleForm';
 import { RoleGrantDrawer } from './components/RoleGrantDrawer';
 import { usePermissionFlags } from '@/hooks/auth';
-import { AUTH_MENUS_QUERY_KEY, CURRENT_USER_QUERY_KEY } from '@/hooks/useAuth';
 import { CONFIG_PERMISSIONS, ROLE_PERMISSIONS } from '@/lib/auth/permissionCodes';
 
 function getErrorMessage(error: unknown, fallback: string) {
@@ -35,7 +34,6 @@ function getErrorMessage(error: unknown, fallback: string) {
 }
 
 export default function RoleManagementPage() {
-  const queryClient = useQueryClient();
   const {
     canCreateRole,
     canQueryRole,
@@ -70,10 +68,6 @@ export default function RoleManagementPage() {
     retry: false,
     enabled: canQueryRole,
   });
-  const invalidateAuthAuthorization = () => {
-    void queryClient.invalidateQueries({ queryKey: AUTH_MENUS_QUERY_KEY });
-    void queryClient.invalidateQueries({ queryKey: CURRENT_USER_QUERY_KEY });
-  };
 
   // 创建角色
   const createRoleMutation = useMutation({
@@ -81,7 +75,6 @@ export default function RoleManagementPage() {
     onSuccess: () => {
       if (!isMountedRef.current) return; // 组件已卸载
       message.success('角色创建成功');
-      invalidateAuthAuthorization();
       actionRef.current?.reload();
       setModalVisible(false);
       setCurrentRole(undefined);
@@ -98,7 +91,6 @@ export default function RoleManagementPage() {
     onSuccess: () => {
       if (!isMountedRef.current) return; // 组件已卸载
       message.success('角色更新成功');
-      invalidateAuthAuthorization();
       actionRef.current?.reload();
       setModalVisible(false);
       setCurrentRole(undefined);
@@ -115,7 +107,6 @@ export default function RoleManagementPage() {
     onSuccess: () => {
       if (!isMountedRef.current) return; // 组件已卸载
       message.success('角色删除成功');
-      invalidateAuthAuthorization();
       actionRef.current?.reload();
     },
     onError: (error: unknown) => {
@@ -442,7 +433,6 @@ export default function RoleManagementPage() {
           setSelectedRoleForGrant(undefined);
         }}
         onCommitted={() => {
-          invalidateAuthAuthorization();
           actionRef.current?.reload();
         }}
       />

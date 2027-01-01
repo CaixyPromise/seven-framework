@@ -289,12 +289,13 @@ const BaseLayout = ({children} : {children : React.ReactNode}) => {
   const runtimeFeatures = runtimeFeaturesQuery.safeData;
   const menuQuery = useQuery({
     queryKey: AUTH_MENUS_QUERY_KEY,
-    queryFn: async () => {
-      const response = await getCurrentUserMenus({ skipAuthRedirect: true });
+    queryFn: async ({ signal }) => {
+      const response = await getCurrentUserMenus({ skipAuthRedirect: true, signal });
       return Array.isArray(response.data) ? response.data : [];
     },
     enabled: isAuthenticated,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 15_000,
+    refetchOnWindowFocus: 'always',
     retry: 0,
   });
   const menuRoutes = useMemo(

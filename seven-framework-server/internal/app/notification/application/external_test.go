@@ -1223,3 +1223,30 @@ func decodeProviderParams(t *testing.T, raw string) map[string]any {
 	}
 	return values
 }
+
+func TestPublishEmailUsesEncryptedRecipientAndOneEscapedDelivery(t *testing.T) {
+	repo := newExternalTestRepository()
+	repo.channels["mail"] = enterpriseTestChannel(t, domain.ChannelTypeEmail, "mail", `{"host":"127.0.0.1","port":2525,"from":"alerts@example.invalid"}`, "{}")
+	svc := newExternalTestService(t, repo, driverRegistryFunc(func(string) ChannelDriver { return &externalResultDriver{} }))
+	req := facade.PublishRequest{EventKey: "monitor.warning", IdempotencyKey: "warning-1", Category: "SYSTEM", Priority: "NORMAL", Title: "Notice", Content: "a < b & c", ExternalRecipients: []facade.ExternalRecipient{{ConnectionRef: "mail", IdentityKind: facade.ExternalIdentityEmail, Subject: "ops@example.invalid"}}}
+	ctx := t.Context()
+	if err := svc.ValidateDestinations(ctx, req, domain.ChannelTypeFeishuApp); err == nil {
+		t.Fatal("wrong channel accepted")
+	}
+	if _, err := svc.Publish(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := svc.Publish(ctx, req); err != nil || !r.Duplicate || len(repo.deliveries) != 1 {
+		t.Fatal("expected one email delivery", err)
+	}
+	for _, d := range repo.deliveries {
+		if d.Target != "" || d.TargetMasked == "ops@example.invalid" || d.RenderedText != req.Content || !strings.Contains(d.RenderedHTML, "a &lt; b &amp; c") {
+			t.Fatal("unsafe or empty email rendering")
+		}
+	}
+	for _, target := range repo.externalTargets {
+		if target.SubjectCiphertext == "" || strings.Contains(target.SubjectCiphertext, "ops@example.invalid") {
+			t.Fatal("missing encrypted recipient")
+		}
+	}
+}

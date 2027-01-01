@@ -1717,3 +1717,11 @@ func TestSyncExternalProfilePreservesExistingUserDetails(t *testing.T) {
 		t.Fatalf("external profile replaced local data: %v", err)
 	}
 }
+
+func (f *fakeRepository) ListDimensionUserIDsPage(context.Context, string, int64, int64, int) ([]int64, error) {
+	return nil, nil
+}
+
+func (f *fakeRepository) ListPostRoleChangeUserIDsPage(context.Context, int64, []int64, int64, int) ([]int64, error) {
+	return nil, nil
+}

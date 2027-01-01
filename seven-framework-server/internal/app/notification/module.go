@@ -21,6 +21,7 @@ import (
 	bootstrapruntime "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/bootstrap/runtime"
 	apperrors "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/errors"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/common/response"
+	obsinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/observability"
 	secretvalueinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/security/crypto/secretvalue"
 	keyringinfra "github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/security/keyring"
 	"github.com/CaixyPromise/seven-framework/seven-framework-server/internal/infrastructure/security/outboundurl"
@@ -32,12 +33,19 @@ import (
 	"github.com/cloudwego/hertz/pkg/route"
 )
 
+// AuthorizationChanged stages user-scoped hints in the same transaction as the grants.
+func (m *Module) AuthorizationChanged(ctx context.Context, page authorizationfacade.RecipientPage) (func(), error) {
+	return m.realtime.StageRecipients(ctx, page)
+}
+
 type Module struct {
-	service *notificationapp.Service
-	handler *notificationhandler.Handler
-	oplog   adminfacade.OperationLogger
-	scopeID string
-	cancel  context.CancelFunc
+	realtime         *notificationinfra.InboxRealtimeBus
+	service          *notificationapp.Service
+	handler          *notificationhandler.Handler
+	oplog            adminfacade.OperationLogger
+	scopeID          string
+	cancel           context.CancelFunc
+	streamMiddleware app.HandlerFunc
 }
 
 // Dependencies are explicit cross-module API ports. The notification module
@@ -115,6 +123,17 @@ func Install(deps bootstrapruntime.ModuleDeps, options ...Dependencies) (*Module
 	if deps.Infra.Cache != nil && deps.Infra.Cache.Configured() {
 		realtime = notificationinfra.NewInboxRealtimeBus(deps.Infra.Cache.Client(), deps.Config.Cache.Redis.KeyPrefix, scopeID, deps.Logger)
 	}
+	if !dependencies.DisableBackgroundWorkers && deps.Infra.Cache != nil && deps.Infra.Cache.Configured() {
+		refresh, err := realtime.RegisterAuthorizationTasks(deps.Infra.Tasks, deps.Infra.Datasource.SQLX())
+		if err != nil {
+			return nil, nil, err
+		}
+		if deps.Infra.Jobs != nil {
+			if err := deps.Infra.Jobs.Register(refresh); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
 	service.BindInboxRealtime(realtime)
 	if !dependencies.DisableBackgroundWorkers && deps.Infra.Jobs != nil {
 		if err := deps.Infra.Jobs.Register(notificationjob.NewOutboxRelayJob(service, 1000, 50)); err != nil {
@@ -132,8 +151,24 @@ func Install(deps bootstrapruntime.ModuleDeps, options ...Dependencies) (*Module
 		TrustedProxies:        append([]string(nil), deps.Config.Authorization.Network.TrustedProxies...),
 		TrustedCIDRs:          append([]string(nil), deps.Config.Authorization.Network.TrustedCIDRs...),
 	})
-	module := &Module{service: service, handler: handler, scopeID: scopeID, cancel: cancel}
+	handler.BindRefreshMetrics(obsinfra.RefreshRecorder(deps.Infra.Obs))
+	handler.BindAuthorizationChanges(realtime.SubscribeAuthorizationChanges)
+	module := &Module{service: service, handler: handler, scopeID: scopeID, cancel: cancel, realtime: realtime}
+	pool := deps.Config.Datasource.MySQL.MaxOpenConns
+	if deps.Config.Datasource.Driver == "postgres" {
+		pool = deps.Config.Datasource.Postgres.MaxOpenConns
+	}
+	module.streamMiddleware = handler.StreamAdmission(deps.Config.ContextPath(), scopeID, pool, deps.Infra.Limiter)
 	return module, service, nil
+}
+
+// Install before the authorization middleware so bursts queue before any
+// session or authorization SQL. Share one budget across streams, unread counts and authorization refreshes.
+func (m *Module) Middlewares() []app.HandlerFunc {
+	if m.streamMiddleware == nil {
+		return nil
+	}
+	return []app.HandlerFunc{m.streamMiddleware}
 }
 
 type notificationRealtimeStarter interface {
@@ -543,4 +578,8 @@ func (a secretValueAdapter) EncryptString(ctx context.Context, plain string) (se
 
 func (a secretValueAdapter) DecryptString(ctx context.Context, value secretvalueinfra.SecretValue) (string, error) {
 	return a.service.DecryptString(ctx, value)
+}
+
+func (m *Module) ValidateDestinations(ctx context.Context, r notificationfacade.PublishRequest, kind string) error {
+	return m.service.ValidateDestinations(ctx, r, kind)
 }
