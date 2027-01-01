@@ -45,3 +45,9 @@ export function createApiError<T>(payload: ErrorPayload<T>, fallbackMessage: str
   error.payload = payload;
   return error;
 }
+
+// JSON responses are normalized by the request interceptor, including HTTP 429 and 503.
+export function isTransientReadError(error: unknown) {
+  return error instanceof Error && 'code' in error
+    && (error.code === 42900 || error.code === 50300 || error.code === 50000 || error.code === 50001);
+}

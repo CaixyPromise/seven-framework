@@ -1611,7 +1611,8 @@ func (r *Repository) ListUserIDsByPermissionIDPage(ctx context.Context, permissi
 	query := `
 SELECT DISTINCT userId
 FROM sys_user_permission
-WHERE permissionId = ? AND userId > ?
+WHERE permissionId = ? AND userId > ? AND isDeleted = 0
+  AND (NOT type OR expireTime IS NULL OR expireTime > NOW())
 ORDER BY userId ASC
 LIMIT ?`
 	exec := store.SQLXExecutor(ctx, r.db)

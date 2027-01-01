@@ -4,6 +4,7 @@ import axios from 'axios';
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshAccessToken } from '@/api/request';
+import { isTransientReadError } from '@/lib/http/error-semantics';
 import {
   fetchCurrentUser,
   normalizeCurrentUser,
@@ -21,9 +22,9 @@ export const AUTH_MENUS_QUERY_KEY = ['auth', 'menus'];
 // owns SSE recovery. Bootstrap and explicit authentication errors still fail closed.
 function isTransientUserRead(error: unknown) {
   if (axios.isAxiosError(error)) {
-    return !error.response || error.response.status >= 500;
+    return !error.response || error.response.status === 429 || error.response.status >= 500;
   }
-  return error instanceof Error && 'code' in error && (error.code === 50000 || error.code === 50001);
+  return isTransientReadError(error);
 }
 
 export function useCurrentUser(enabled = true) {

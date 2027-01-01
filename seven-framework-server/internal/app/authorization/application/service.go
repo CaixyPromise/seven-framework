@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1922,8 +1923,7 @@ func (s *Service) UpdatePermission(ctx context.Context, permissionID int64, comm
 	if err := s.ensurePermissionCodeUnique(ctx, record.PermissionID, record.Code); err != nil {
 		return nil, err
 	}
-	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		permissions, err := s.lockPermissionParents(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
@@ -1937,7 +1937,7 @@ func (s *Service) UpdatePermission(ctx context.Context, permissionID int64, comm
 		if err := s.ensurePermissionCodeUnique(txCtx, record.PermissionID, record.Code); err != nil {
 			return err
 		}
-		affectedRoles, err = s.repository.ListRoleIDsByPermissionIDs(txCtx, []int64{permissionID})
+		affectedRoles, err := s.repository.ListRoleIDsByPermissionIDs(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
 		}
@@ -1953,6 +1953,9 @@ func (s *Service) UpdatePermission(ctx context.Context, permissionID int64, comm
 		if len(roles) != len(affectedRoles) {
 			return apperrors.ObjectState("权限关联角色已变化，请重试")
 		}
+		if err := s.stagePermissionChange(txCtx, permissionID, affectedRoles); err != nil {
+			return err
+		}
 		if err := s.repository.UpdatePermission(txCtx, record, command.OperatorID); err != nil {
 			return err
 		}
@@ -1967,8 +1970,7 @@ func (s *Service) DeletePermission(ctx context.Context, permissionID int64, oper
 	if permissionID <= 0 {
 		return apperrors.Params("permissionId不能为空")
 	}
-	var affectedRoles []int64
-	if err := s.withAuthorizationInvalidationTx(ctx, s.affectedRoleMembers(&affectedRoles), func(txCtx context.Context) error {
+	if err := s.withAuthorizationInvalidationTx(ctx, nil, func(txCtx context.Context) error {
 		if _, err := s.lockPermissionParents(txCtx, []int64{permissionID}); err != nil {
 			return err
 		}
@@ -1987,7 +1989,7 @@ func (s *Service) DeletePermission(ctx context.Context, permissionID int64, oper
 		if err := s.repository.TouchMenuGrantGuards(txCtx, menuIDs); err != nil {
 			return err
 		}
-		affectedRoles, err = s.repository.ListRoleIDsByPermissionIDs(txCtx, []int64{permissionID})
+		affectedRoles, err := s.repository.ListRoleIDsByPermissionIDs(txCtx, []int64{permissionID})
 		if err != nil {
 			return err
 		}
@@ -2002,6 +2004,9 @@ func (s *Service) DeletePermission(ctx context.Context, permissionID int64, oper
 		}
 		if len(roles) != len(affectedRoles) {
 			return apperrors.ObjectState("权限关联角色已变化，请重试")
+		}
+		if err := s.stagePermissionChange(txCtx, permissionID, affectedRoles); err != nil {
+			return err
 		}
 		if err := s.repository.SoftDeleteUserPermissionsByPermissionID(txCtx, permissionID, operatorID); err != nil {
 			return err
@@ -2734,9 +2739,8 @@ func (s *Service) withTransaction(ctx context.Context, fn func(ctx context.Conte
 
 // withAuthorizationInvalidationTx is the write-side registry boundary for
 // every mutation that can alter a user's authorization context or visible
-// menu tree. It invalidates bounded class generations, never discovers or
-// enumerates affected users, and therefore cannot rely on local cache deletes
-// for correctness. Config-scope policy remains authoritative and is not
+// menu tree. It invalidates bounded class generations independently of the
+// recipient pages used for SSE. Config-scope policy remains authoritative and is not
 // admitted into this cache; its role mutation is nevertheless covered because
 // the same role grant transaction can change effective authorization.
 func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, recipients authorizationfacade.RecipientPage, fn func(context.Context) error) error {
@@ -2750,19 +2754,44 @@ func (s *Service) withAuthorizationInvalidationTx(ctx context.Context, recipient
 		if err := adminfacade.AppendMutationAudit(txCtx); err != nil {
 			return false, err
 		}
-		if s.authorizationChanged != nil && recipients != nil {
-			after, err := s.authorizationChanged(txCtx, recipients)
-			if err != nil {
-				return false, err
-			}
-			if after != nil {
-				hooks, ok := s.transactor.(cachegovernancefacade.CompletionCallbacks)
-				if !ok || !hooks.RegisterAfterCommit(txCtx, after) {
-					return false, apperrors.System("授权通知缺少事务提交回调")
-				}
-			}
+		if err := s.stageAuthorizationChange(txCtx, recipients); err != nil {
+			return false, err
 		}
 		return true, nil
+	})
+}
+
+func (s *Service) stageAuthorizationChange(ctx context.Context, recipients authorizationfacade.RecipientPage) error {
+	if s.authorizationChanged == nil || recipients == nil {
+		return nil
+	}
+	after, err := s.authorizationChanged(ctx, recipients)
+	if err != nil || after == nil {
+		return err
+	}
+	hooks, ok := s.transactor.(cachegovernancefacade.CompletionCallbacks)
+	if !ok || !hooks.RegisterAfterCommit(ctx, after) {
+		return apperrors.System("授权通知缺少事务提交回调")
+	}
+	return nil
+}
+
+// Snapshot both grant paths before deleting any assignment. A shared cursor
+// pages through their union even when a user holds the same grant twice.
+func (s *Service) stagePermissionChange(ctx context.Context, permissionID int64, roleIDs []int64) error {
+	return s.stageAuthorizationChange(ctx, func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		direct, err := s.repository.ListUserIDsByPermissionIDPage(ctx, permissionID, after, limit)
+		if err != nil {
+			return nil, err
+		}
+		members, err := s.repository.ListUserIDsByRoleIDsPage(ctx, roleIDs, after, limit)
+		if err != nil {
+			return nil, err
+		}
+		users := slices.Concat(direct, members)
+		slices.Sort(users)
+		users = slices.Compact(users)
+		return users[:min(limit, len(users))], nil
 	})
 }
 

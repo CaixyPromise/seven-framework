@@ -90,6 +90,16 @@ test('expiry removal converges the opened list and clears an opened detail witho
   ), false);
 });
 
+test('background authorization refresh distinguishes admission failures from invalid sessions', async () => {
+  const { createApiError, isTransientReadError } = await loadTypeScriptModule('../src/lib/http/error-semantics.ts');
+  for (const code of [42900, 50300, 50000, 50001]) {
+    assert.equal(isTransientReadError(createApiError({ code }, 'busy')), true, String(code));
+  }
+  for (const code of [40100, 40101, 40300, 40310]) {
+    assert.equal(isTransientReadError(createApiError({ code }, 'forbidden')), false, String(code));
+  }
+});
+
 test('replayed hints and reconnects share one applied authorization revision', async () => {
   let calls = 0;
   const load = async () => { calls++; };
